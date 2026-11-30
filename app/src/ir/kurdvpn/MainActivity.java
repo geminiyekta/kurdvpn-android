@@ -1,0 +1,214 @@
+package ir.kurdvpn;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.Bundle;
+import android.webkit.JavascriptInterface;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends Activity {
+    private static final String ASSET_ORIGIN = "https://appassets.androidplatform.net";
+    private static final ExecutorService TASKS = Executors.newFixedThreadPool(4);
+    private WebView browser;
+    private Pending permission;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setStatusBarColor(Color.rgb(14, 18, 33));
+        getWindow().setNavigationBarColor(Color.rgb(14, 18, 33));
+        browser = new WebView(this);
+        browser.setBackgroundColor(Color.rgb(14, 18, 33));
+        if (Build.VERSION.SDK_INT >= 30) {
+            browser.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        }
+        browser.getSettings().setJavaScriptEnabled(true);
+        browser.getSettings().setDomStorageEnabled(true);
+        browser.getSettings().setAllowFileAccess(false);
+        browser.getSettings().setAllowContentAccess(false);
+        browser.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
+        browser.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        browser.addJavascriptInterface(new NativeBridge(), "NativeKurd");
+        browser.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                if (!url.startsWith(ASSET_ORIGIN + "/")) { result.cancel(); return true; }
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                    .setMessage(message).setPositiveButton("تأیید", (dialog, which) -> result.confirm())
+                    .setNegativeButton("انصراف", (dialog, which) -> result.cancel())
+                    .setOnCancelListener(dialog -> result.cancel()).show();
+                return true;
+            }
+        });
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                return !local(uri) || !("/popup.html".equals(uri.getPath()) || "/dashboard.html".equals(uri.getPath()));
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String path = uri.getPath();
+                if (local(uri) && path != null && path.matches("/(?:icons/)?[a-zA-Z0-9._-]+")
+                    && !path.contains("..")) {
+                    try {
+                        InputStream asset = getAssets().open(path.substring(1));
+                        String type = path.endsWith(".html") ? "text/html" : path.endsWith(".css") ? "text/css"
+                            : path.endsWith(".png") ? "image/png" : "text/javascript";
+                        return new WebResourceResponse(type, "UTF-8", asset);
+                    } catch (IOException ignored) {}
+                }
+                return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+            }
+        });
+        setContentView(browser);
+        browser.loadUrl(ASSET_ORIGIN + "/popup.html");
+    }
+
+    private boolean local(Uri uri) {
+        return "https".equals(uri.getScheme()) && "appassets.androidplatform.net".equals(uri.getHost()) &&
+            uri.getPort() == -1 && uri.getUserInfo() == null;
+    }
+
+    private static final class Pending {
+        final String id;
+        final JSONObject request;
+        Pending(String id, JSONObject request) { this.id = id; this.request = request; }
+    }
+
+    private void connect(Pending action) {
+        if (permission != null) { fail(action.id, "درخواست اجازهٔ VPN در حال بررسی است."); return; }
+        Intent prompt = VpnService.prepare(this);
+        if (prompt != null) {
+            permission = action;
+            startActivityForResult(prompt, 7);
+        } else startConnection(action);
+    }
+
+    private void startConnection(Pending action) {
+        KurdService.connect(this, action.request).whenComplete((result, error) -> {
+            if (error == null) respond(action.id, result.toString(), false);
+            else fail(action.id, error.getMessage());
+        });
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 7 && permission != null) {
+            Pending action = permission;
+            permission = null;
+            if (resultCode == RESULT_OK) startConnection(action);
+            else fail(action.id, "اجازهٔ ساخت VPN داده نشد.");
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (browser != null && browser.canGoBack()) browser.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onDestroy() {
+        if (browser != null) {
+            browser.removeJavascriptInterface("NativeKurd");
+            browser.destroy();
+            browser = null;
+        }
+        super.onDestroy();
+    }
+
+    private void fail(String id, String error) {
+        respond(id, error == null || error.isEmpty() ? "عملیات ناموفق بود." : error, true);
+    }
+
+    private void respond(String id, String data, boolean error) {
+        runOnUiThread(() -> {
+            if (browser == null || isDestroyed()) return;
+            if (data.isEmpty()) {
+                browser.evaluateJavascript("window.KurdNative?.receive(" + JSONObject.quote(id) + ",\"\",true," + error + ")", null);
+                return;
+            }
+            for (int start = 0; start < data.length();) {
+                int end = Math.min(start + 24_000, data.length());
+                if (end < data.length() && Character.isHighSurrogate(data.charAt(end - 1))) end--;
+                String chunk = JSONObject.quote(data.substring(start, end)).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+                browser.evaluateJavascript("window.KurdNative?.receive(" + JSONObject.quote(id) + "," + chunk + "," +
+                    (end == data.length()) + "," + error + ")", null);
+                start = end;
+            }
+        });
+    }
+
+    private final class NativeBridge {
+        @JavascriptInterface public void invoke(String id, String operation, String payload) {
+            if (id == null || !id.matches("[0-9a-f-]{36}")) return;
+            if (payload == null || payload.length() > 65_536) { fail(id, "درخواست بیش از حد بزرگ است."); return; }
+            JSONObject request;
+            try { request = new JSONObject(payload); }
+            catch (Exception exception) { fail(id, "درخواست معتبر نیست."); return; }
+            if ("/connect".equals(operation)) {
+                runOnUiThread(() -> connect(new Pending(id, request)));
+                return;
+            }
+            if ("/disconnect".equals(operation)) {
+                KurdService.disconnect().whenComplete((result, error) -> {
+                    if (error == null) respond(id, result.toString(), false);
+                    else fail(id, "قطع اتصال ناموفق بود.");
+                });
+                return;
+            }
+            TASKS.execute(() -> {
+                try {
+                    switch (operation) {
+                        case "/status":
+                            respond(id, KurdService.status().toString(), false);
+                            break;
+                        case "/test":
+                            Engine.init(getApplicationContext());
+                            respond(id, Engine.test(request).toString(), false);
+                            break;
+                        case "fetch":
+                            String value = request.getString("url");
+                            if (value.length() > 4096) throw new IllegalArgumentException("لینک دریافت معتبر نیست.");
+                            respond(id, JSONObject.quote(Engine.download(value, request.optBoolean("subscription"),
+                                KurdService.proxyPort())), false);
+                            break;
+                        default:
+                            fail(id, "عملیات ناشناخته است.");
+                    }
+                } catch (SocketTimeoutException exception) {
+                    fail(id, "دریافت پاسخ بیش از حد طول کشید.");
+                } catch (UnknownHostException exception) {
+                    fail(id, "دامنهٔ منبع پاسخ نداد.");
+                } catch (IllegalArgumentException exception) {
+                    fail(id, exception.getMessage());
+                } catch (IOException exception) {
+                    String message = exception.getMessage();
+                    fail(id, message != null && message.matches(".*[\u0600-\u06ff].*") ? message : "دریافت یا آزمون شبکه ناموفق بود.");
+                } catch (Exception | LinkageError exception) {
+                    fail(id, "اجرای ابزار اتصال ناموفق بود.");
+                }
+            });
+        }
+    }
+}

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+  <script src="android.js"></script>
+  <script type="module" src="worker.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>داشبورد KurdVPN</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="dashboard.js"></script>
+</head>
+<body class="dashboard">
+  <aside class="sidebar">
+    <div class="brand"><img src="icons/48.png" alt=""><b dir="ltr">Kurd<span>VPN</span></b></div>
+    <nav aria-label="داشبورد">
+      <button type="button" class="nav-button" data-section="nodes" aria-current="page"><i class="nav-icon">≋</i>کانفیگ‌های V2Ray</button>
+      <button type="button" class="nav-button" data-section="subscriptions"><i class="nav-icon">↻</i>اشتراک‌ها</button>
+      <button type="button" class="nav-button" data-section="masters"><i class="nav-icon">◎</i>Master DNS</button>
+      <a class="nav-button back-link" href="popup.html">بازگشت به اتصال</a>
+    </nav>
+    <div class="sidebar-foot"><span class="dot" id="bridge-dot"></span><span id="bridge-state">در حال بررسی</span></div>
+  </aside>
+  <main>
+    <section id="nodes">
+      <header class="heading">
+        <h1>کانفیگ‌های <bdi>V2Ray</bdi></h1>
+        <button type="button" class="primary" id="add-node">+ افزودن کانفیگ</button>
+      </header>
+      <form class="panel free-feed" id="free-feed">
+        <label for="free-count">تعداد کانفیگ</label>
+        <input id="free-count" type="number" dir="ltr" min="1" step="1" required>
+        <button type="submit">دریافت کانفیگ رایگان</button>
+        <span id="free-result" role="status"></span>
+      </form>
+      <div class="metrics" aria-label="آمار کانفیگ‌ها">
+        <div><small>همه</small><strong id="count-all">۰</strong></div>
+        <div><small><span class="dot good"></span> سالم</small><strong id="count-good">۰</strong></div>
+        <div><small><span class="dot warn"></span> ناموفق</small><strong id="count-failed">۰</strong></div>
+        <div><small><span class="dot bad"></span> نامعتبر</small><strong id="count-invalid">۰</strong></div>
+      </div>
+      <div class="panel table-panel">
+        <div class="toolbar">
+          <div class="filters" aria-label="فیلتر وضعیت">
+            <button type="button" class="filter" data-filter="all" aria-pressed="true">همه</button>
+            <button type="button" class="filter" data-filter="good">سالم</button>
+            <button type="button" class="filter" data-filter="untested">آزموده‌نشده</button>
+            <button type="button" class="filter" data-filter="failed">ناموفق</button>
+            <button type="button" class="filter" data-filter="invalid">نامعتبر</button>
+          </div>
+          <label class="sr-only" for="search">جست‌وجو</label><input id="search" type="search" placeholder="جست‌وجو">
+        </div>
+        <div class="actions">
+          <button type="button" id="scan">آزمون اتصال</button>
+          <button type="button" id="speed">آزمون سرعت</button>
+          <button type="button" class="danger subtle" id="purge">حذف نامعتبرها</button>
+          <button type="button" class="danger subtle" id="delete-selected" hidden>حذف انتخاب‌شده‌ها</button>
+          <span id="scan-progress" role="status"></span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th><input type="checkbox" id="select-page" aria-label="انتخاب ردیف‌های صفحه"></th><th>کانفیگ</th><th>وضعیت</th><th>تأخیر</th><th>دانلود</th><th><span class="sr-only">عملیات</span></th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <p class="empty" id="empty-nodes">برای شروع یک کانفیگ یا فایل عمومی GitHub اضافه کنید.</p>
+        </div>
+        <div class="pager" id="pager" hidden>
+          <button class="subtle" type="button" id="previous">قبلی</button><span id="page"></span><button class="subtle" type="button" id="next">بعدی</button>
+        </div>
+      </div>
+    </section>
+    <section id="subscriptions" hidden>
+      <header class="heading"><h1>اشتراک‌ها</h1><button type="button" class="primary" id="add-subscription">+ افزودن اشتراک</button></header>
+      <div class="panel" id="subscription-list"></div>
+    </section>
+    <section id="masters" hidden>
+      <header class="heading"><h1>Master DNS</h1><button type="button" class="primary" id="add-master">+ پروفایل جدید</button></header>
+      <div class="panel" id="master-list"></div>
+    </section>
+    <div id="notice" role="status" hidden></div>
+  </main>
+  <dialog id="node-dialog">
+    <form id="node-form" novalidate>
+      <header class="heading"><h2 id="node-title">افزودن کانفیگ</h2><button type="button" class="subtle close" aria-label="بستن">×</button></header>
+      <label for="raw-node">لینک کانفیگ یا اشتراک Base64</label>
+      <textarea id="raw-node" dir="ltr" rows="5" spellcheck="false" placeholder="vless://…" maxlength="1500000"></textarea>
+      <button type="submit" class="primary">ذخیره</button>
+      <p class="form-error" id="node-error" role="alert"></p>
+    </form>
+    <form id="feed-form">
+      <label for="github-url">فایل عمومی کانفیگ در GitHub</label>
+      <div class="form-line"><input id="github-url" type="url" required dir="ltr" placeholder="https://github.com/…"><button type="submit">دریافت</button></div>
+      <p class="form-error" id="feed-error" role="alert"></p>
+    </form>
+  </dialog>
+  <dialog id="subscription-dialog">
+    <form id="subscription-form">
+      <header class="heading"><h2 id="subscription-title">افزودن اشتراک</h2><button type="button" class="subtle close" aria-label="بستن">×</button></header>
+      <label for="subscription-name">نام (اختیاری)</label><input id="subscription-name" maxlength="100">
+      <label for="subscription-url">لینک مستقیم اشتراک</label>
+      <input id="subscription-url" type="url" required dir="ltr" placeholder="https://…" maxlength="4096" autocomplete="off" spellcheck="false">
+      <button type="submit" class="primary" id="save-subscription">افزودن کانفیگ‌ها</button>
+      <p class="form-error" id="subscription-error" role="alert"></p>
+    </form>
+  </dialog>
+  <dialog id="master-dialog">
+    <form id="master-form">
+      <header class="heading"><h2 id="master-title">پروفایل Master DNS</h2><button type="button" class="subtle close" aria-label="بستن">×</button></header>
+      <label for="master-name">نام</label><input id="master-name" required maxlength="100">
+      <label for="master-domains">دامنه‌های تونل</label><input id="master-domains" required dir="ltr" placeholder="vpn.example.com" maxlength="2048">
+      <label for="master-encryption">رمزگذاری</label>
+      <select id="master-encryption">
+        <option value="0">0 · None</option><option value="1" selected>1 · XOR</option><option value="2">2 · ChaCha20</option>
+        <option value="3">3 · AES-128-GCM</option><option value="4">4 · AES-192-GCM</option><option value="5">5 · AES-256-GCM</option>
+      </select>
+      <label for="master-key">کلید سرور</label><input id="master-key" type="password" dir="ltr" autocomplete="off" maxlength="1024">
+      <label for="master-resolvers"><bdi>Resolverها</bdi> (هر خط یک آدرس)</label><textarea id="master-resolvers" required rows="4" dir="ltr" placeholder="1.1.1.1&#10;8.8.8.8" maxlength="13000"></textarea>
+      <button type="submit" class="primary">ذخیره</button>
+      <p class="form-error" id="master-error" role="alert"></p>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
+  <script src="android.js"></script>
+  <script type="module" src="worker.js"></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KurdVPN</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="popup.js"></script>
+</head>
+<body class="popup">
+  <header class="popup-header">
+    <div class="brand"><img src="icons/48.png" alt=""><b dir="ltr">Kurd<span>VPN</span></b></div>
+    <button class="dashboard-link" type="button" id="dashboard">داشبورد</button>
+  </header>
+  <main>
+    <div class="connection" id="connection" data-state="idle">
+      <div class="orbit"><button type="button" class="power" id="power" aria-label="اتصال"><span aria-hidden="true"></span></button></div>
+      <h1 id="state" role="status">قطع</h1>
+      <p id="active-profile" dir="auto" hidden></p>
+    </div>
+    <div class="modes" role="group" aria-label="حالت اتصال">
+      <button type="button" data-mode="v2ray"><bdi>V2Ray</bdi></button>
+      <button type="button" data-mode="master"><bdi>Master DNS</bdi></button>
+      <button type="button" data-mode="chain">ترکیبی</button>
+    </div>
+    <div class="route-fields">
+      <label id="node-field">کانفیگ<select id="node"></select></label>
+      <label id="master-field" hidden>پروفایل<select id="master"></select></label>
+    </div>
+    <p id="popup-error" class="form-error" role="alert" hidden></p>
+  </main>
+  <footer><span class="dot" id="popup-dot"></span><span id="popup-bridge">در حال بررسی همراه</span></footer>
+</body>
+</html>
