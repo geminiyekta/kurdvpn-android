@@ -66,9 +66,9 @@ final class Engine {
             return CoreConfig.object("ok", true, "ms", temporary.probe(
                 payload.optBoolean("fallback"), payload.optBoolean("quick") ? 4000 : 6500));
         } catch (IllegalArgumentException exception) {
-            return CoreConfig.object("ok", false, "invalid", true, "error", exception.getMessage());
+            return CoreConfig.object("ok", false, "invalid", true, "error", Messages.safeError(exception.getMessage(), "@invalidFormat"));
         } catch (Exception exception) {
-            return CoreConfig.object("ok", false, "error", "کانفیگ آزمون اتصال را پاس نکرد.");
+            return CoreConfig.object("ok", false, "error", "@nodeTestFailed");
         }
     }
 
@@ -87,10 +87,10 @@ final class Engine {
             controller = newCore();
             try {
                 controller.startLoop(config, 0);
-                if (!controller.getIsRunning()) throw new IOException("هستهٔ Xray شروع نشد.");
+                if (!controller.getIsRunning()) throw new IOException("@xrayStart");
             } catch (Exception exception) {
                 close();
-                throw new IOException("Xray نتوانست تنظیمات اتصال را راه‌اندازی کند.");
+                throw new IOException("@xrayStart");
             }
         }
         long probe(boolean fallback, int timeout) throws Exception {
@@ -138,18 +138,18 @@ final class Engine {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (line.contains("MTU tests failed:") || line.contains("No valid connections"))
-                        stage = "آزمون DNS/MTU موفق نبود. resolverهای پروفایل را بررسی کنید.";
+                        stage = "@masterResolversFailed";
                     else if (line.contains("Session initialization failed:"))
-                        stage = "نشست Master DNS برقرار نشد. دامنه، کلید و رمزگذاری را بررسی کنید.";
+                        stage = "@masterSessionFailed";
                 }
             } catch (IOException ignored) {}
         }
         boolean alive() { return process != null && process.isAlive(); }
         private void waitUntilReady(BooleanSupplier canceled) throws Exception {
-            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(50);
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
             while (System.nanoTime() < until) {
-                if (canceled.getAsBoolean()) throw new IOException("اتصال متوقف شد.");
-                if (!alive()) throw new IOException("کلاینت MasterDnsVPN هنگام شروع متوقف شد.");
+                if (canceled.getAsBoolean()) throw new IOException("@routeStopped");
+                if (!alive()) throw new IOException("@masterQuit");
                 try (Socket socket = new Socket()) {
                     socket.connect(new InetSocketAddress("127.0.0.1", port), 200);
                     return;
@@ -157,7 +157,7 @@ final class Engine {
                     Thread.sleep(100);
                 }
             }
-            throw new IOException(stage.isEmpty() ? "مهلت آماده‌شدن Master DNS تمام شد." : stage);
+            throw new IOException(stage.isEmpty() ? "@masterTimeout" : stage);
         }
         @Override public void close() {
             if (process != null && process.isAlive()) {
@@ -184,16 +184,16 @@ final class Engine {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(timeout);
             connection.setReadTimeout(timeout);
-            if (connection.getResponseCode() != expected) throw new IOException("پاسخ آزمایشی HTTPS ناموفق بود.");
+            if (connection.getResponseCode() != expected) throw new IOException("@probeFailed");
             if (size > 0) {
                 try (InputStream input = connection.getInputStream()) {
                     int total = 0, read;
                     byte[] data = new byte[8192];
                     while ((read = input.read(data)) != -1) {
                         total += read;
-                        if (total > size) throw new IOException("دانلود آزمایشی بیش از اندازه بود.");
+                        if (total > size) throw new IOException("@speedTooLarge");
                     }
-                    if (total != size) throw new IOException("دانلود آزمایشی کامل نشد.");
+                    if (total != size) throw new IOException("@speedIncomplete");
                 }
             }
         } finally { connection.disconnect(); }
@@ -204,11 +204,11 @@ final class Engine {
         Proxy proxy = proxyPort == 0 ? Proxy.NO_PROXY : new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", proxyPort));
         for (int attempt = 0; attempt < 4; attempt++) {
             if (!"https".equals(target.getProtocol()) || target.getUserInfo() != null || target.getHost().isEmpty()) {
-                throw new IllegalArgumentException("لینک مستقیم HTTPS لازم است.");
+                throw new IllegalArgumentException("@httpsRequired");
             }
             for (InetAddress ip : InetAddress.getAllByName(target.getHost())) {
                 if (ip.isLoopbackAddress() || ip.isSiteLocalAddress() || ip.isLinkLocalAddress() || ip.isAnyLocalAddress()) {
-                    throw new IllegalArgumentException("نشانی منبع باید عمومی باشد.");
+                    throw new IllegalArgumentException("@publicSource");
                 }
             }
             HttpURLConnection connection = (HttpURLConnection) target.openConnection(proxy);
@@ -220,23 +220,23 @@ final class Engine {
                 int code = connection.getResponseCode();
                 if (subscription && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
                     String location = connection.getHeaderField("Location");
-                    if (location == null) throw new IOException("آدرس تغییرمسیر اشتراک نامعتبر است.");
+                    if (location == null) throw new IOException("@redirectInvalid");
                     target = new URL(target, location);
                     continue;
                 }
-                if (code != 200) throw new IOException("دریافت کانفیگ ناموفق بود (HTTP " + code + ").");
+                if (code != 200) throw new IOException("@httpError:" + code);
                 try (InputStream input = connection.getInputStream()) {
                     ByteArrayOutputStream data = new ByteArrayOutputStream();
                     byte[] buffer = new byte[8192];
                     int read;
                     while ((read = input.read(buffer)) != -1) {
-                        if (data.size() + read > 3_000_000) throw new IOException("حجم فایل بیش از ۳ مگابایت است.");
+                        if (data.size() + read > 3_000_000) throw new IOException("@fileTooLarge");
                         data.write(buffer, 0, read);
                     }
                     return new String(data.toByteArray(), StandardCharsets.UTF_8);
                 }
             } finally { connection.disconnect(); }
         }
-        throw new IOException("تعداد تغییرمسیرهای اشتراک بیش از حد بود.");
+        throw new IOException("@tooManyRedirects");
     }
 }

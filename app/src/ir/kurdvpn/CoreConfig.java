@@ -30,12 +30,12 @@ final class CoreConfig {
     }
 
     private static int port(int port) {
-        require(port > 0 && port <= 65535, "پورت معتبر نیست.");
+        require(port > 0 && port <= 65535, "@invalidPort");
         return port;
     }
 
     private static String endpoint(String host, boolean chain) throws Exception {
-        require(host.matches("[a-zA-Z0-9.:-]{1,253}"), "آدرس سرور معتبر نیست.");
+        require(host.matches("[a-zA-Z0-9.:-]{1,253}"), "@invalidAddress");
         if (chain && !host.contains(":") && !host.matches("[0-9.]+")) return host;
         try {
             for (InetAddress ip : InetAddress.getAllByName(host)) {
@@ -48,27 +48,27 @@ final class CoreConfig {
                 return ip.getHostAddress();
             }
         } catch (java.net.UnknownHostException e) {
-            throw new java.io.IOException("دامنهٔ سرور V2Ray پاسخ نداد.");
+            throw new java.io.IOException("@serverDns");
         }
-        throw new IllegalArgumentException("آدرس سرور V2Ray باید عمومی باشد.");
+        throw new IllegalArgumentException("@publicServer");
     }
 
     private static JSONObject outbound(JSONObject node, int masterPort) throws Exception {
         String scheme = node.getString("protocol");
         String host = node.getString("address");
         String secret = node.getString("secret");
-        require(!secret.isEmpty() && secret.length() <= 4096, "کلید کانفیگ معتبر نیست.");
+        require(!secret.isEmpty() && secret.length() <= 4096, "@badSecret");
         JSONObject server = object("address", endpoint(host, masterPort != 0), "port", port(node.getInt("port")));
         JSONObject settings;
         if ("vless".equals(scheme) || "vmess".equals(scheme)) {
-            require(secret.matches("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"), "UUID معتبر نیست.");
+            require(secret.matches("[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"), "@badUuid");
             JSONObject user = object("id", secret);
             if ("vless".equals(scheme)) {
                 String flow = node.optString("flow");
-                require(flow.isEmpty() || flow.equals("xtls-rprx-vision"), "Flow پشتیبانی نمی‌شود.");
+                require(flow.isEmpty() || flow.equals("xtls-rprx-vision"), "@badFlow");
                 user.put("encryption", "none").put("flow", flow);
             } else {
-                require(node.optInt("alterId", 0) == 0, "VMess باید از AEAD استفاده کند.");
+                require(node.optInt("alterId", 0) == 0, "@vmessAead");
                 user.put("alterId", 0).put("security", option(node, "cipher", "auto"));
             }
             settings = object("vnext", array(server.put("users", array(user))));
@@ -79,17 +79,17 @@ final class CoreConfig {
                 String method = node.getString("method");
                 require(Arrays.asList("aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305",
                     "xchacha20-ietf-poly1305", "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm",
-                    "2022-blake3-chacha20-poly1305").contains(method), "رمز Shadowsocks پشتیبانی نمی‌شود.");
+                    "2022-blake3-chacha20-poly1305").contains(method), "@ssCipher");
                 server.put("method", method);
             } else {
-                require("trojan".equals(scheme), "پروتکل پشتیبانی نمی‌شود.");
+                require("trojan".equals(scheme), "@unsupportedProtocol");
             }
             settings = object("servers", array(server));
         }
         String transport = node.getString("transport");
         String security = node.getString("security");
         require(Arrays.asList("tcp", "ws", "grpc", "httpupgrade", "xhttp").contains(transport)
-                && Arrays.asList("none", "tls", "reality").contains(security), "نوع انتقال یا امنیت پشتیبانی نمی‌شود.");
+                && Arrays.asList("none", "tls", "reality").contains(security), "@unsupportedTransport");
         JSONObject stream = object("network", "tcp".equals(transport) ? "raw" : transport, "security", security);
         String name = option(node, "sni", host);
         if ("tls".equals(security)) {
@@ -98,7 +98,7 @@ final class CoreConfig {
             if (!node.optString("alpn").isEmpty()) tls.put("alpn", new JSONArray(Arrays.asList(node.optString("alpn").split(","))));
             stream.put("tlsSettings", tls);
         } else if ("reality".equals(security)) {
-            require(!node.optString("pbk").isEmpty(), "کلید عمومی REALITY لازم است.");
+            require(!node.optString("pbk").isEmpty(), "@realityKey");
             stream.put("realitySettings", object("serverName", name, "password", node.getString("pbk"),
                 "fingerprint", option(node, "fp", "chrome"), "shortId", node.optString("sid"), "spiderX", node.optString("spx")));
         }
@@ -118,7 +118,7 @@ final class CoreConfig {
         if (node != null) outbounds.put(outbound(node, masterPort));
         if (masterPort != 0) outbounds.put(object("tag", "master", "protocol", "socks",
                 "settings", object("servers", array(object("address", "127.0.0.1", "port", masterPort)))));
-        require(outbounds.length() > 0, "مسیر اتصال انتخاب نشده است.");
+        require(outbounds.length() > 0, "@routeRequired");
         JSONArray inbounds = array(object("tag", "probe", "listen", "127.0.0.1", "port", httpPort, "protocol", "http"));
         JSONObject config = object("log", object("loglevel", "none"), "inbounds", inbounds, "outbounds", outbounds);
         if (socksPort != 0) {
@@ -133,22 +133,22 @@ final class CoreConfig {
     }
 
     private static String quote(String value) {
-        require(value.length() <= 1024 && value.chars().noneMatch(c -> c < 32 || c == 127), "مقدار پروفایل معتبر نیست.");
+        require(value.length() <= 1024 && value.chars().noneMatch(c -> c < 32 || c == 127), "@badProfile");
         return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
     static String master(JSONObject profile, int listen) throws Exception {
         JSONArray domains = profile.getJSONArray("domains");
-        require(domains.length() >= 1 && domains.length() <= 8, "دامنهٔ تونل را وارد کنید.");
+        require(domains.length() >= 1 && domains.length() <= 8, "@enterDomain");
         JSONArray names = array();
         for (int i = 0; i < domains.length(); i++) {
             String name = domains.getString(i);
-            require(name.matches("(?i)[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?") && name.contains("."), "دامنهٔ تونل معتبر نیست.");
+            require(name.matches("(?i)[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?") && name.contains("."), "@invalidDomain");
             names.put(name);
         }
         int encryption = profile.getInt("encryption");
         String key = profile.optString("key").trim();
-        require(encryption >= 0 && encryption <= 5 && (encryption == 0 || !key.isEmpty()), "کلید یا رمزگذاری معتبر نیست.");
+        require(encryption >= 0 && encryption <= 5 && (encryption == 0 || !key.isEmpty()), "@badEncryption");
         return "DOMAINS = " + names + "\nDATA_ENCRYPTION_METHOD = " + encryption + "\nENCRYPTION_KEY = " + quote(key)
             + "\nPROTOCOL_TYPE = \"SOCKS5\"\nLISTEN_IP = \"127.0.0.1\"\nLISTEN_PORT = " + port(listen)
             + "\nLOCAL_DNS_ENABLED = false\nLOCAL_DNS_CACHE_PERSIST_TO_FILE = false\nAUTO_SAVE_RANKED_RESOLVERS = false"
@@ -157,17 +157,17 @@ final class CoreConfig {
 
     static String resolvers(JSONObject profile) throws Exception {
         JSONArray values = profile.getJSONArray("resolvers");
-        require(values.length() >= 1 && values.length() <= 128, "بین ۱ تا ۱۲۸ resolver لازم است.");
+        require(values.length() >= 1 && values.length() <= 128, "@resolverLimit");
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < values.length(); i++) {
             String value = values.getString(i);
-            require(value.matches("[0-9a-fA-F.\\[\\]:/]{1,100}"), "آدرس resolver معتبر نیست.");
+            require(value.matches("[0-9a-fA-F.\\[\\]:/]{1,100}"), "@badResolver");
             if (value.contains("/")) {
                 String[] parts = value.split("/", 2);
                 String prefix = parts[1].replaceFirst("^([0-9]+).*$", "$1");
                 int bits = parts[0].contains(":") ? 128 : 32;
                 int length = Integer.parseInt(prefix);
-                require(length >= bits - 8 && length <= bits, "بازهٔ resolver حداکثر ۲۵۶ آدرس است.");
+                require(length >= bits - 8 && length <= bits, "@resolverRange");
             }
             text.append(value).append('\n');
         }

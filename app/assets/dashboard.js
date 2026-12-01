@@ -1,14 +1,13 @@
+import { dateTime, initLanguage, t, translatedError } from './i18n.mjs';
 import { $, button, number, send } from './ui.mjs';
 import { DEFAULT_FREE_COUNT, LIMIT, subscriptionAddress } from './profiles.mjs';
 
-const labels = { good: 'سالم', failed: 'ناموفق', invalid: 'نامعتبر', untested: 'آزموده‌نشده' };
 const pageSize = 25;
 const checked = new Set();
 let nodes = [], masters = [], subscriptions = [], filter = 'all', page = 0, pageRows = [];
 let editingNode, editingMaster, scanJob, noticeTimer;
 let editingSubscription, freeJob;
 const pendingSubscriptions = new Set();
-const dateTime = new Intl.DateTimeFormat('fa-IR', { dateStyle: 'short', timeStyle: 'short' });
 
 function notify(message, error = false) {
   clearTimeout(noticeTimer);
@@ -47,11 +46,12 @@ function renderNodes() {
   page = Math.max(0, Math.min(page, pages - 1));
   pageRows = visible.slice(page * pageSize, (page + 1) * pageSize);
   const table = pageRows.map(row => {
+    const displayName = row.node ? row.label : t('invalidConfig');
     const tr = document.createElement('tr');
     const select = cell();
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
-    checkbox.setAttribute('aria-label', 'انتخاب ' + row.label);
+    checkbox.setAttribute('aria-label', t('selectRow', { name: displayName }));
     checkbox.checked = checked.has(row.id);
     checkbox.addEventListener('change', () => {
       if (checkbox.checked) checked.add(row.id);
@@ -62,7 +62,7 @@ function renderNodes() {
     const label = cell();
     const title = document.createElement('bdi');
     const meta = document.createElement('small');
-    title.textContent = row.label;
+    title.textContent = displayName;
     const source = row.source ? 'GitHub' : subscriptions.find(item => row.subscriptionIds?.includes(item.id))?.label;
     meta.textContent = row.node ? [row.node.protocol.toUpperCase(), row.node.address, source].filter(Boolean).join(' · ') : '—';
     label.append(title, meta);
@@ -70,23 +70,23 @@ function renderNodes() {
     const badge = document.createElement('span');
     const state = classify(row);
     badge.className = 'badge ' + state;
-    badge.textContent = labels[state];
-    if (row.health?.error) badge.title = row.health.error;
+    badge.textContent = t(state);
+    if (row.health?.error) badge.title = translatedError(row.health.error);
     status.append(badge);
     const latency = cell(state === 'good' ? number.format(row.health.ms) + ' ms' : '—');
     latency.dir = 'ltr';
     const speed = cell(row.speed?.ok ? number.format(row.speed.mbps) + ' Mbps' : '—');
     speed.dir = 'ltr';
-    if (row.speed?.error) speed.title = row.speed.error;
+    if (row.speed?.error) speed.title = translatedError(row.speed.error);
     const actions = cell();
     actions.className = 'row-actions';
-    actions.append(button('ویرایش', () => openNode(row)), button('حذف', () => removeNodes([row.id]), 'subtle danger'));
+    actions.append(button(t('edit'), () => openNode(row)), button(t('delete'), () => removeNodes([row.id]), 'subtle danger'));
     tr.append(select, label, status, latency, speed, actions);
     return tr;
   });
   $('rows').replaceChildren(...table);
   $('empty-nodes').hidden = Boolean(visible.length);
-  $('empty-nodes').textContent = nodes.length ? 'کانفیگی با این فیلتر پیدا نشد.' : 'برای شروع یک کانفیگ یا فایل عمومی GitHub اضافه کنید.';
+  $('empty-nodes').textContent = nodes.length ? t('noMatching') : t('emptyNodes');
   $('pager').hidden = pages <= 1;
   $('page').textContent = number.format(page + 1) + ' / ' + number.format(pages);
   $('previous').disabled = page === 0;
@@ -131,22 +131,22 @@ async function removeNodes(ids, status) {
   try {
     const { removed } = await send('deleteNodes', { ids, status });
     ids.forEach(id => checked.delete(id));
-    notify(number.format(removed) + ' کانفیگ حذف شد.');
+    notify(t('deletedCount', { count: number.format(removed) }));
   } catch (error) {
-    notify(error.message, true);
+    notify(translatedError(error.message), true);
   }
 }
 $('delete-selected').addEventListener('click', () => {
-  if (confirm('کانفیگ‌های انتخاب‌شده حذف شوند؟')) removeNodes([...checked]);
+  if (confirm(t('confirmSelected'))) removeNodes([...checked]);
 });
 $('purge').addEventListener('click', () => {
-  if (confirm('همهٔ کانفیگ‌های نامعتبر حذف شوند؟')) removeNodes([], 'invalid');
+  if (confirm(t('confirmInvalid'))) removeNodes([], 'invalid');
 });
 
 async function scan(speed) {
   if (scanJob) {
     scanJob.cancelled = true;
-    $('scan-progress').textContent = 'در حال پایان آزمون‌های جاری…';
+    $('scan-progress').textContent = t('finishingTests');
     return;
   }
   const available = checked.size ? nodes.filter(row => checked.has(row.id)) : visibleRows();
@@ -155,22 +155,22 @@ async function scan(speed) {
   const totals = { passed: 0, failed: 0, errors: 0 };
   const action = $(speed ? 'speed' : 'scan');
   const label = action.textContent;
-  action.textContent = 'توقف آزمون';
+  action.textContent = t('stopTest');
   renderActions(available);
   try {
     for (let index = 0; index < ids.length && !scanJob.cancelled; index += 8) {
-      $('scan-progress').textContent = number.format(Math.min(index + 8, ids.length)) + ' از ' + number.format(ids.length);
+      $('scan-progress').textContent = t('testProgress', { done: number.format(Math.min(index + 8, ids.length)), total: number.format(ids.length) });
       const summary = await send('scan', { ids: ids.slice(index, index + 8), speed });
       for (const key of Object.keys(totals)) totals[key] += summary[key];
-      if (!summary.passed && !summary.failed && summary.errors) throw new Error('آزمون اتصال پاسخ نگرفت.');
+      if (!summary.passed && !summary.failed && summary.errors) throw new Error(t('testNoReply'));
     }
     $('scan-progress').textContent = [
-      number.format(totals.passed) + ' موفق', number.format(totals.failed) + ' ناموفق',
-      totals.errors && number.format(totals.errors) + ' خطای همراه'
+      t('passedCount', { count: number.format(totals.passed) }), t('failedCount', { count: number.format(totals.failed) }),
+      totals.errors && t('errorCount', { count: number.format(totals.errors) })
     ].filter(Boolean).join(' · ');
   } catch (error) {
     $('scan-progress').textContent = '';
-    notify(error.message, true);
+    notify(translatedError(error.message), true);
   } finally {
     action.textContent = label;
     scanJob = null;
@@ -182,7 +182,7 @@ $('speed').addEventListener('click', () => scan(true));
 
 function openNode(row) {
   editingNode = row?.id;
-  $('node-title').textContent = row ? 'ویرایش کانفیگ' : 'افزودن کانفیگ';
+  $('node-title').textContent = row ? t('editConfig') : t('addConfig');
   $('raw-node').value = row?.raw || '';
   $('github-url').value = '';
   $('node-error').textContent = $('feed-error').textContent = '';
@@ -198,7 +198,7 @@ function submission(id, errorId, callback) {
     if (submit) submit.disabled = true;
     $(errorId).textContent = '';
     try { await callback(); }
-    catch (error) { $(errorId).textContent = error.message; }
+    catch (error) { $(errorId).textContent = translatedError(error.message); }
     finally { if (submit) submit.disabled = false; }
   });
 }
@@ -206,20 +206,20 @@ function submission(id, errorId, callback) {
 function imported(summary) {
   $('node-dialog').close();
   notify([
-    number.format(summary.added) + ' افزوده',
-    summary.invalid && number.format(summary.invalid) + ' نامعتبر',
-    summary.duplicates && number.format(summary.duplicates) + ' تکراری',
-    summary.truncated && 'ظرفیت فهرست پر شد'
+    t('addedCount', { count: number.format(summary.added) }),
+    summary.invalid && t('invalidCount', { count: number.format(summary.invalid) }),
+    summary.duplicates && t('duplicateCount', { count: number.format(summary.duplicates) }),
+    summary.truncated && t('listFull')
   ].filter(Boolean).join(' · '));
 }
 
 submission('node-form', 'node-error', async () => {
   const raw = $('raw-node').value.trim();
-  if (!raw) throw new Error('کانفیگ را وارد کنید.');
+  if (!raw) throw new Error(t('enterConfig'));
   if (editingNode) {
     await send('editNode', { id: editingNode, raw });
     $('node-dialog').close();
-    notify('کانفیگ ذخیره شد.');
+    notify(t('configSaved'));
   } else imported(await send('import', { raw }));
 });
 submission('feed-form', 'feed-error', async () => imported(await send('feed', { url: $('github-url').value })));
@@ -229,7 +229,7 @@ $('free-feed').addEventListener('submit', async event => {
   event.preventDefault();
   if (freeJob) {
     freeJob.cancelled = true;
-    $('free-result').textContent = 'در حال پایان آزمون‌های جاری…';
+    $('free-result').textContent = t('finishingTests');
     return;
   }
   const count = $('free-count').valueAsNumber;
@@ -237,8 +237,8 @@ $('free-feed').addEventListener('submit', async event => {
   const label = submit.textContent;
   freeJob = { cancelled: false };
   $('free-count').readOnly = true;
-  submit.textContent = 'توقف دریافت';
-  $('free-result').textContent = 'در حال دریافت از GitHub…';
+  submit.textContent = t('stopFetch');
+  $('free-result').textContent = t('fetchingGitHub');
   renderActions();
   let added = 0, tested = 0, truncated = false;
   try {
@@ -246,23 +246,22 @@ $('free-feed').addEventListener('submit', async event => {
     const { candidates } = await send('freeCandidates', { count });
     while (!freeJob.cancelled && tested < candidates.length && added < count && !truncated) {
       const batch = candidates.slice(tested, tested + Math.min(4, count - added));
-      $('free-result').textContent = 'در حال آزمون · ' + number.format(tested) + ' بررسی‌شده · ' +
-        number.format(added) + ' سالم';
+      $('free-result').textContent = t('freeProgress', { tested: number.format(tested), added: number.format(added) });
       const summary = await send('freeBatch', { candidates: batch });
       tested += batch.length;
       added += summary.added;
       truncated = summary.truncated;
     }
     $('free-result').textContent = [
-      freeJob.cancelled && 'آزمون متوقف شد',
-      added ? number.format(added) + ' کانفیگ سالم اضافه شد'
-        : !freeJob.cancelled && (tested ? 'کانفیگ سالمی در آزمون پیدا نشد' : 'کانفیگ جدیدی پیدا نشد'),
-      tested && number.format(tested) + ' آزمون',
-      truncated && 'ظرفیت فهرست پر است'
+      freeJob.cancelled && t('testStopped'),
+      added ? t('workingAdded', { count: number.format(added) })
+        : !freeJob.cancelled && (tested ? t('noWorking') : t('noNew')),
+      tested && t('testsCount', { count: number.format(tested) }),
+      truncated && t('listFull')
     ].filter(Boolean).join(' · ');
   } catch (error) {
     $('free-result').textContent = '';
-    notify(error.message, true);
+    notify(translatedError(error.message), true);
   } finally {
     submit.textContent = label;
     $('free-count').readOnly = false;
@@ -273,8 +272,8 @@ $('free-feed').addEventListener('submit', async event => {
 
 function openSubscription(subscription) {
   editingSubscription = subscription?.id;
-  $('subscription-title').textContent = subscription ? 'ویرایش اشتراک' : 'افزودن اشتراک';
-  $('save-subscription').textContent = subscription ? 'ذخیره و به‌روزرسانی' : 'افزودن کانفیگ‌ها';
+  $('subscription-title').textContent = subscription ? t('editSub') : t('addSub');
+  $('save-subscription').textContent = subscription ? t('saveAndRefresh') : t('addConfigs');
   $('subscription-name').value = subscription?.label || '';
   $('subscription-url').value = subscription?.url || '';
   $('subscription-error').textContent = '';
@@ -285,14 +284,14 @@ $('add-subscription').addEventListener('click', () => openSubscription());
 async function updateSubscription(args, permissionUrl = args.url) {
   const address = subscriptionAddress(permissionUrl);
   if (!await chrome.permissions.request({ origins: [address.origin] })) {
-    throw new Error('اجازهٔ دسترسی به دامنهٔ اشتراک داده نشد.');
+    throw new Error(t('subPermission'));
   }
   const summary = await send('updateSubscription', args);
   notify([
-    number.format(summary.total) + ' کانفیگ در اشتراک',
-    summary.added && number.format(summary.added) + ' کانفیگ جدید',
-    summary.removed && number.format(summary.removed) + ' کانفیگ از اشتراک خارج شد',
-    summary.truncated && 'ظرفیت فهرست پر شد'
+    t('subTotal', { count: number.format(summary.total) }),
+    summary.added && t('subNew', { count: number.format(summary.added) }),
+    summary.removed && t('subRemoved', { count: number.format(summary.removed) }),
+    summary.truncated && t('listFull')
   ].filter(Boolean).join(' · '));
 }
 
@@ -309,7 +308,7 @@ async function refreshSubscription(subscription) {
     renderSubscriptions();
     await pending;
   } catch (error) {
-    notify(error.message, true);
+    notify(translatedError(error.message), true);
   } finally {
     pendingSubscriptions.delete(subscription.id);
     renderSubscriptions();
@@ -330,19 +329,19 @@ function renderSubscriptions() {
     const details = document.createElement('small');
     details.textContent = [
       new URL(subscription.url).hostname,
-      number.format(counts.get(subscription.id) || 0) + ' کانفیگ',
+      t('configsCount', { count: number.format(counts.get(subscription.id) || 0) }),
       dateTime.format(subscription.updatedAt)
     ].join(' · ');
     description.append(name, details);
     const actions = document.createElement('div');
     actions.className = 'subscription-actions';
     const busy = pendingSubscriptions.has(subscription.id);
-    const refresh = button(busy ? 'در حال دریافت…' : 'به‌روزرسانی', () => refreshSubscription(subscription), '');
-    const edit = button('ویرایش', () => openSubscription(subscription));
-    const remove = button('حذف', async () => {
-      if (!confirm('اشتراک و کانفیگ‌های اختصاصی آن حذف شوند؟')) return;
+    const refresh = button(busy ? t('fetching') : t('refresh'), () => refreshSubscription(subscription), '');
+    const edit = button(t('edit'), () => openSubscription(subscription));
+    const remove = button(t('delete'), async () => {
+      if (!confirm(t('confirmSub'))) return;
       try { await send('deleteSubscription', { id: subscription.id }); }
-      catch (error) { notify(error.message, true); }
+      catch (error) { notify(translatedError(error.message), true); }
     }, 'subtle danger');
     for (const action of [refresh, edit, remove]) action.disabled = busy;
     actions.append(refresh, edit, remove);
@@ -352,7 +351,7 @@ function renderSubscriptions() {
   if (!rows.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = 'لینک اشتراک V2Ray را اضافه کنید.';
+    empty.textContent = t('emptySubs');
     rows.push(empty);
   }
   $('subscription-list').replaceChildren(...rows);
@@ -366,14 +365,14 @@ function renderMasters() {
     const label = document.createElement('bdi');
     label.textContent = profile.label;
     const details = document.createElement('small');
-    details.textContent = profile.domains.join(', ') + ' · ' + number.format(profile.resolvers.length) + ' resolver';
+    details.textContent = profile.domains.join(', ') + ' · ' + t('resolverCount', { count: number.format(profile.resolvers.length) });
     description.append(label, details);
     const actions = document.createElement('div');
     actions.className = 'row-actions';
-    actions.append(button('ویرایش', () => openMaster(profile)), button('حذف', async () => {
-      if (!confirm('پروفایل حذف شود؟')) return;
+    actions.append(button(t('edit'), () => openMaster(profile)), button(t('delete'), async () => {
+      if (!confirm(t('confirmMaster'))) return;
       try { await send('deleteMaster', { id: profile.id }); }
-      catch (error) { notify(error.message, true); }
+      catch (error) { notify(translatedError(error.message), true); }
     }, 'subtle danger'));
     row.append(description, actions);
     return row;
@@ -381,7 +380,7 @@ function renderMasters() {
   if (!rows.length) {
     const empty = document.createElement('p');
     empty.className = 'empty';
-    empty.textContent = 'یک پروفایل با دامنه‌ و resolverهای سرور خود بسازید.';
+    empty.textContent = t('emptyMaster');
     rows.push(empty);
   }
   $('master-list').replaceChildren(...rows);
@@ -389,7 +388,7 @@ function renderMasters() {
 
 function openMaster(profile) {
   editingMaster = profile?.id;
-  $('master-title').textContent = profile ? 'ویرایش پروفایل Master DNS' : 'پروفایل Master DNS';
+  $('master-title').textContent = profile ? t('editMaster') : t('masterProfile');
   $('master-name').value = profile?.label || '';
   $('master-domains').value = profile?.domains.join(', ') || '';
   $('master-encryption').value = profile?.encryption ?? 1;
@@ -411,11 +410,11 @@ submission('master-form', 'master-error', async () => {
   };
   if (!profile.label || !profile.domains.length || profile.domains.length > 8 || !profile.resolvers.length
       || profile.resolvers.length > 128 || (profile.encryption && !profile.key)) {
-    throw new Error('نام، دامنه‌ها، resolverها و کلید متناسب با رمزگذاری را بررسی کنید.');
+    throw new Error(t('checkMaster'));
   }
   await send('saveMaster', { profile });
   $('master-dialog').close();
-  notify('پروفایل ذخیره شد.');
+  notify(t('profileSaved'));
 });
 for (const close of document.querySelectorAll('.close')) {
   close.addEventListener('click', () => {
@@ -430,7 +429,7 @@ $('subscription-dialog').addEventListener('cancel', event => {
 async function bridgeStatus() {
   const status = await send('status').catch(() => ({}));
   $('bridge-dot').className = 'dot' + (status.bridge ? ' good' : '');
-  $('bridge-state').textContent = status.bridge ? 'هستهٔ اتصال آماده است' : 'هستهٔ اتصال در دسترس نیست';
+  $('bridge-state').textContent = status.bridge ? t('coreReady') : t('coreMissing');
 }
 for (const nav of document.querySelectorAll('[data-section]')) {
   nav.addEventListener('click', () => {
@@ -458,6 +457,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     renderMasters();
   }
 });
+initLanguage();
 const saved = await chrome.storage.local.get(['nodes', 'masters', 'subscriptions', 'freeCount']);
 nodes = saved.nodes || [];
 masters = saved.masters || [];

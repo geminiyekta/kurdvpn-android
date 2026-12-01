@@ -1,37 +1,48 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="ckb" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'">
-  <script src="android.js"></script>
-  <script type="module" src="worker.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KurdVPN</title>
   <link rel="stylesheet" href="style.css">
+  <script src="android.js"></script>
+  <script type="module" src="worker.js"></script>
   <script type="module" src="popup.js"></script>
 </head>
 <body class="popup">
   <header class="popup-header">
     <div class="brand"><img src="icons/48.png" alt=""><b dir="ltr">Kurd<span>VPN</span></b></div>
-    <button class="dashboard-link" type="button" id="dashboard">داشبورد</button>
+    <div id="language-control"></div>
   </header>
   <main>
     <div class="connection" id="connection" data-state="idle">
-      <div class="orbit"><button type="button" class="power" id="power" aria-label="اتصال"><span aria-hidden="true"></span></button></div>
-      <h1 id="state" role="status">قطع</h1>
+      <h1 id="state" role="status" data-i18n="checking">لە پشکنین دایە…</h1>
       <p id="active-profile" dir="auto" hidden></p>
     </div>
-    <div class="modes" role="group" aria-label="حالت اتصال">
-      <button type="button" data-mode="v2ray"><bdi>V2Ray</bdi></button>
-      <button type="button" data-mode="master"><bdi>Master DNS</bdi></button>
-      <button type="button" data-mode="chain">ترکیبی</button>
-    </div>
-    <div class="route-fields">
-      <label id="node-field">کانفیگ<select id="node"></select></label>
-      <label id="master-field" hidden>پروفایل<select id="master"></select></label>
+    <div class="engine-list">
+      <section class="panel engine" aria-labelledby="v2ray-title">
+        <header class="engine-header">
+          <div><h2 id="v2ray-title" dir="ltr">V2Ray</h2><p id="v2ray-state" class="engine-state"></p></div>
+          <button type="button" class="engine-switch" id="v2ray-toggle" role="switch" aria-checked="false" aria-labelledby="v2ray-title" disabled></button>
+        </header>
+        <label for="node" data-i18n="config">ڕێکخستن</label>
+        <select id="node" disabled></select>
+      </section>
+      <section class="panel engine" aria-labelledby="master-title">
+        <header class="engine-header">
+          <div><h2 id="master-title" dir="ltr">Master DNS</h2><p id="master-state" class="engine-state"></p></div>
+          <button type="button" class="engine-switch" id="master-toggle" role="switch" aria-checked="false" aria-labelledby="master-title" disabled></button>
+        </header>
+        <label for="master" data-i18n="profile">پرۆفایل</label>
+        <select id="master" disabled></select>
+      </section>
     </div>
     <p id="popup-error" class="form-error" role="alert" hidden></p>
   </main>
-  <footer><span class="dot" id="popup-dot"></span><span id="popup-bridge">در حال بررسی همراه</span></footer>
+  <nav class="bottom-nav" data-i18n-aria="mainNavigation">
+    <a href="popup.html" aria-current="page"><span class="bottom-icon link-icon" aria-hidden="true"></span><span data-i18n="connection">پەیوەندی</span></a>
+    <a href="dashboard.html" id="dashboard"><span class="bottom-icon grid-icon" aria-hidden="true"></span><span data-i18n="dashboard">داشبۆرد</span></a>
+  </nav>
 </body>
 </html>

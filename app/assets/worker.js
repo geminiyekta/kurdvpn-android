@@ -1,3 +1,4 @@
+import { t } from './i18n.mjs';
 import {
   bestNodes, detachSubscription, FREE_FEEDS, githubRaw, importNodes, LIMIT, nodeKey,
   parseNode, pickFreeCandidates, subscriptionAddress, syncSubscription
@@ -14,49 +15,48 @@ async function api(path, payload = {}) {
 }
 
 async function current() {
-  const status = await api('/status');
-  const { active } = await storage.get('active');
-  if (status.route) {
-    return { state: status.route.alive ? 'connected' : 'interrupted', bridge: true, active: status.route };
-  }
-  if (active) await storage.remove('active');
-  return { state: 'idle', bridge: true };
+  const { route, pendingMode } = await api('/status');
+  return {
+    state: route ? route.alive ? 'connected' : 'interrupted' : 'idle',
+    bridge: true, active: route, pendingMode
+  };
 }
 
-async function connect() {
-  if (switching) throw new Error('اتصال دیگری در حال پردازش است.');
+async function setEngines({ v2ray, master }) {
+  if (typeof v2ray !== 'boolean' || typeof master !== 'boolean') throw new Error(t('invalidRoute'));
+  if (switching) throw new Error(t('busyRoute'));
   switching = true;
   try {
+    if (!v2ray && !master) {
+      await api('/disconnect');
+      return current();
+    }
+    const { route } = await api('/status');
+    const keepV2ray = v2ray && ['v2ray', 'chain'].includes(route?.mode);
+    const keepMaster = master && ['master', 'chain'].includes(route?.mode);
     const { nodes = [], masters = [], selection = {} } = await storage.get(['nodes', 'masters', 'selection']);
-    const mode = selection.mode || 'v2ray';
-    const profile = masters.find(item => item.id === selection.master);
-    const candidates = selection.node === 'best' ? bestNodes(nodes).slice(0, mode === 'chain' ? 1 : 3)
+    const mode = v2ray && master ? 'chain' : v2ray ? 'v2ray' : 'master';
+    const profile = master && !keepMaster ? masters.find(item => item.id === selection.master) : undefined;
+    const candidates = !v2ray || keepV2ray ? [null] : selection.node === 'best'
+      ? bestNodes(nodes).slice(0, master ? 1 : 3)
       : nodes.filter(item => item.id === selection.node && item.node);
-    if (mode !== 'v2ray' && !profile) throw new Error('پروفایل Master DNS را انتخاب کنید.');
-    if (mode !== 'master' && !candidates.length) throw new Error('یک کانفیگ یا کانفیگ سالمِ آزموده‌شده انتخاب کنید.');
-    let route, lastError;
-    for (const candidate of mode === 'master' ? [null] : candidates) {
+    if (master && !keepMaster && !profile) throw new Error(t('masterRequired'));
+    if (!candidates.length) throw new Error(t('nodeRequired'));
+    let lastError;
+    for (const candidate of candidates) {
       try {
-        route = await api('/connect', { mode, node: candidate?.node, profile,
-          label: [candidate?.label, mode !== 'v2ray' && profile?.label].filter(Boolean).join(' + ') });
-        break;
+        await api('/connect', { mode, keepV2ray, keepMaster, node: candidate?.node, profile,
+          nodeLabel: candidate?.label, masterLabel: profile?.label });
+        return current();
       } catch (error) {
+        if (error.message === '@vpnDenied') throw error;
         lastError = error;
       }
     }
-    if (!route) throw lastError;
-    await storage.set({ active: route });
-    return current();
+    throw lastError;
   } finally {
     switching = false;
   }
-}
-
-async function disconnect() {
-  if (switching) throw new Error('اتصال دیگری در حال پردازش است.');
-  await api('/disconnect');
-  await storage.remove('active');
-  return current();
 }
 
 async function fetchFeed(url, subscription = false) {
@@ -79,34 +79,34 @@ async function updateNodes(change) {
 }
 
 async function fetchFreeCandidates({ count }) {
-  if (!Number.isInteger(count) || count < 1 || count > LIMIT) throw new Error('تعداد کانفیگ معتبر نیست.');
+  if (!Number.isInteger(count) || count < 1 || count > LIMIT) throw new Error(t('invalidCountInput'));
   await api('/status');
   const fetched = await Promise.allSettled(FREE_FEEDS.map(async source => ({
     source, payload: await fetchFeed(source)
   })));
   const feeds = fetched.filter(item => item.status === 'fulfilled').map(item => item.value);
-  if (!feeds.length) throw new Error('هیچ‌یک از منابع GitHub پاسخ نداد.');
+  if (!feeds.length) throw new Error(t('githubUnavailable'));
   const { nodes = [] } = await storage.get('nodes');
   const budget = Math.min(LIMIT, Math.max(32, count * 4));
   return { candidates: pickFreeCandidates(feeds, nodes, budget) };
 }
 
 async function testFreeBatch({ candidates }) {
-  if (testing) throw new Error('آزمون دیگری در حال اجرا است.');
+  if (testing) throw new Error(t('busyTest'));
   if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > 4) {
-    throw new Error('فهرست آزمون معتبر نیست.');
+    throw new Error(t('invalidTestList'));
   }
   testing = true;
   try {
     const jobs = candidates.map(({ raw, source }) => {
-      if (!FREE_FEEDS.includes(source)) throw new Error('منبع کانفیگ معتبر نیست.');
+      if (!FREE_FEEDS.includes(source)) throw new Error(t('invalidSource'));
       return { raw, source, ...parseNode(raw) };
     });
     const results = await Promise.allSettled(jobs.map(async row => ({
       ...row, health: { ...await api('/test', { node: row.node, fallback: true, quick: true }), at: Date.now() }
     })));
     if (results.every(item => item.status === 'rejected')) {
-      throw new Error('هسته به آزمون کانفیگ‌های رایگان پاسخ نداد.');
+      throw new Error(t('freeNoReply'));
     }
     return await updateNodes(nodes => {
       const known = new Set(nodes.map(nodeKey));
@@ -129,23 +129,23 @@ async function testFreeBatch({ candidates }) {
 
 async function updateSubscription({ id, url, label }) {
   const subscriptionId = id || crypto.randomUUID();
-  if (syncing.has(subscriptionId)) throw new Error('این اشتراک در حال به‌روزرسانی است.');
+  if (syncing.has(subscriptionId)) throw new Error(t('subBusy'));
   syncing.add(subscriptionId);
   try {
     const saved = await storage.get('subscriptions');
     const previous = saved.subscriptions?.find(item => item.id === id);
-    if (id && !previous) throw new Error('اشتراک پیدا نشد.');
+    if (id && !previous) throw new Error(t('subMissing'));
     const address = subscriptionAddress(url ?? previous?.url);
     if (!await chrome.permissions.contains({ origins: [address.origin] })) {
-      throw new Error('اجازهٔ دسترسی به دامنهٔ اشتراک لازم است.');
+      throw new Error(t('subPermission'));
     }
     const payload = await fetchFeed(address.url, true);
     return await enqueue(async () => {
       const { nodes = [], subscriptions = [] } = await storage.get(['nodes', 'subscriptions']);
-      if (id && !subscriptions.some(item => item.id === id)) throw new Error('اشتراک پیدا نشد.');
-      if (!id && subscriptions.length >= 100) throw new Error('حداکثر ۱۰۰ اشتراک.');
+      if (id && !subscriptions.some(item => item.id === id)) throw new Error(t('subMissing'));
+      if (!id && subscriptions.length >= 100) throw new Error(t('subLimit'));
       if (subscriptions.some(item => item.id !== id && item.url === address.url)) {
-        throw new Error('این لینک اشتراک قبلاً اضافه شده است.');
+        throw new Error(t('subDuplicate'));
       }
       const { rows, summary } = syncSubscription(payload, nodes, subscriptionId);
       const subscription = {
@@ -163,14 +163,14 @@ async function updateSubscription({ id, url, label }) {
 }
 
 async function scan(ids, speed) {
-  if (testing) throw new Error('آزمون دیگری در حال اجرا است.');
+  if (testing) throw new Error(t('busyTest'));
   testing = true;
   try {
     await api('/status');
     const selected = new Set(ids);
     const { nodes = [] } = await storage.get('nodes');
     const targets = nodes.filter(row => selected.has(row.id) && row.node && (!speed || row.health?.ok));
-    if (!targets.length) throw new Error(speed ? 'ابتدا کانفیگ سالم را با آزمون اتصال پیدا کنید.' : 'کانفیگی برای آزمون وجود ندارد.');
+    if (!targets.length) throw new Error(speed ? t('testFirst') : t('noTestConfigs'));
     const summary = { passed: 0, failed: 0, errors: 0 };
     for (let index = 0; index < targets.length; index += 4) {
       const results = await Promise.all(targets.slice(index, index + 4).map(async row => {
@@ -200,10 +200,9 @@ async function scan(ids, speed) {
 
 const actions = {
   status: current,
-  connect,
-  disconnect,
+  setEngines,
   import: async ({ raw }) => {
-    if (typeof raw !== 'string' || raw.length > 1_500_000) throw new Error('حجم ورودی بیش از حد مجاز است.');
+    if (typeof raw !== 'string' || raw.length > 1_500_000) throw new Error(t('inputTooLarge'));
     return updateNodes(nodes => importNodes(raw, nodes));
   },
   feed: async ({ url }) => {
@@ -225,9 +224,9 @@ const actions = {
   editNode: ({ id, raw }) => {
     const parsed = parseNode(raw);
     return updateNodes(nodes => {
-      if (!nodes.some(row => row.id === id)) throw new Error('کانفیگ پیدا نشد.');
+      if (!nodes.some(row => row.id === id)) throw new Error(t('nodeMissing'));
       if (nodes.some(row => row.id !== id && JSON.stringify(row.node) === JSON.stringify(parsed.node))) {
-        throw new Error('این کانفیگ قبلاً ثبت شده است.');
+        throw new Error(t('nodeDuplicate'));
       }
       return { rows: nodes.map(row => row.id === id ? { id, raw, ...parsed, source: '' } : row) };
     });
@@ -241,7 +240,7 @@ const actions = {
   }),
   saveMaster: ({ profile }) => enqueue(async () => {
     const { masters = [] } = await storage.get('masters');
-    if (!masters.some(row => row.id === profile.id) && masters.length >= 100) throw new Error('حداکثر ۱۰۰ پروفایل.');
+    if (!masters.some(row => row.id === profile.id) && masters.length >= 100) throw new Error(t('masterLimit'));
     await storage.set({ masters: [...masters.filter(row => row.id !== profile.id), profile] });
     return {};
   }),

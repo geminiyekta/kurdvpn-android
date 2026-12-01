@@ -1,9 +1,11 @@
+import { translatedError } from './i18n.mjs';
+
 export const $ = id => document.getElementById(id);
-export const number = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 2 });
+export { number } from './i18n.mjs';
 
 export async function send(action, args = {}) {
   const reply = await chrome.runtime.sendMessage({ action, ...args });
-  if (!reply || reply.error) throw new Error(reply?.error || 'افزونه پاسخ نداد.');
+  if (!reply || reply.error) throw new Error(translatedError(reply?.error || '@bridgeReply'));
   return reply.result;
 }
 

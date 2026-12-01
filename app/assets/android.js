@@ -20,7 +20,7 @@
       if (error) call.reject(new Error(text));
       else {
         try { call.resolve(JSON.parse(text)); }
-        catch { call.reject(new Error('پاسخ برنامه نامعتبر است.')); }
+        catch { call.reject(new Error('@invalidAppResponse')); }
       }
     },
     control: invoke,
@@ -33,7 +33,7 @@
     const request = indexedDB.open('KurdVPN', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('settings');
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(new Error('حافظهٔ محلی باز نشد.'));
+    request.onerror = () => reject(new Error('@dbOpen'));
   });
 
   async function settings(mode, operation) {
@@ -42,7 +42,7 @@
       const session = db.transaction('settings', mode);
       const result = operation(session.objectStore('settings'));
       session.oncomplete = () => resolve(result);
-      session.onabort = () => reject(new Error('دسترسی به حافظهٔ محلی ناموفق بود.'));
+      session.onabort = () => reject(new Error('@dbAccess'));
     });
   }
 

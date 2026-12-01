@@ -56,8 +56,8 @@ public final class MainActivity extends Activity {
             @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
                 if (!url.startsWith(ASSET_ORIGIN + "/")) { result.cancel(); return true; }
                 new android.app.AlertDialog.Builder(MainActivity.this)
-                    .setMessage(message).setPositiveButton("تأیید", (dialog, which) -> result.confirm())
-                    .setNegativeButton("انصراف", (dialog, which) -> result.cancel())
+                    .setMessage(message).setPositiveButton(Messages.text(MainActivity.this, "confirm"), (dialog, which) -> result.confirm())
+                    .setNegativeButton(Messages.text(MainActivity.this, "cancel"), (dialog, which) -> result.cancel())
                     .setOnCancelListener(dialog -> result.cancel()).show();
                 return true;
             }
@@ -75,7 +75,7 @@ public final class MainActivity extends Activity {
                     try {
                         InputStream asset = getAssets().open(path.substring(1));
                         String type = path.endsWith(".html") ? "text/html" : path.endsWith(".css") ? "text/css"
-                            : path.endsWith(".png") ? "image/png" : "text/javascript";
+                            : path.endsWith(".png") ? "image/png" : path.endsWith(".json") ? "application/json" : "text/javascript";
                         return new WebResourceResponse(type, "UTF-8", asset);
                     } catch (IOException ignored) {}
                 }
@@ -98,7 +98,7 @@ public final class MainActivity extends Activity {
     }
 
     private void connect(Pending action) {
-        if (permission != null) { fail(action.id, "درخواست اجازهٔ VPN در حال بررسی است."); return; }
+        if (permission != null) { fail(action.id, "@permissionPending"); return; }
         Intent prompt = VpnService.prepare(this);
         if (prompt != null) {
             permission = action;
@@ -119,7 +119,7 @@ public final class MainActivity extends Activity {
             Pending action = permission;
             permission = null;
             if (resultCode == RESULT_OK) startConnection(action);
-            else fail(action.id, "اجازهٔ ساخت VPN داده نشد.");
+            else fail(action.id, "@vpnDenied");
         }
     }
 
@@ -138,7 +138,7 @@ public final class MainActivity extends Activity {
     }
 
     private void fail(String id, String error) {
-        respond(id, error == null || error.isEmpty() ? "عملیات ناموفق بود." : error, true);
+        respond(id, Messages.safeError(error, "@operationFailed"), true);
     }
 
     private void respond(String id, String data, boolean error) {
@@ -162,10 +162,16 @@ public final class MainActivity extends Activity {
     private final class NativeBridge {
         @JavascriptInterface public void invoke(String id, String operation, String payload) {
             if (id == null || !id.matches("[0-9a-f-]{36}")) return;
-            if (payload == null || payload.length() > 65_536) { fail(id, "درخواست بیش از حد بزرگ است."); return; }
+            if (payload == null || payload.length() > 65_536) { fail(id, "@requestTooLarge"); return; }
             JSONObject request;
             try { request = new JSONObject(payload); }
-            catch (Exception exception) { fail(id, "درخواست معتبر نیست."); return; }
+            catch (Exception exception) { fail(id, "@invalidRequest"); return; }
+            if ("language".equals(operation)) {
+                Messages.setLanguage(MainActivity.this, request.optString("language"));
+                KurdService.updateNotificationLanguage();
+                respond(id, "{}", false);
+                return;
+            }
             if ("/connect".equals(operation)) {
                 runOnUiThread(() -> connect(new Pending(id, request)));
                 return;
@@ -173,7 +179,7 @@ public final class MainActivity extends Activity {
             if ("/disconnect".equals(operation)) {
                 KurdService.disconnect().whenComplete((result, error) -> {
                     if (error == null) respond(id, result.toString(), false);
-                    else fail(id, "قطع اتصال ناموفق بود.");
+                    else fail(id, "@disconnectFailed");
                 });
                 return;
             }
@@ -189,24 +195,23 @@ public final class MainActivity extends Activity {
                             break;
                         case "fetch":
                             String value = request.getString("url");
-                            if (value.length() > 4096) throw new IllegalArgumentException("لینک دریافت معتبر نیست.");
+                            if (value.length() > 4096) throw new IllegalArgumentException("@badUrl");
                             respond(id, JSONObject.quote(Engine.download(value, request.optBoolean("subscription"),
                                 KurdService.proxyPort())), false);
                             break;
                         default:
-                            fail(id, "عملیات ناشناخته است.");
+                            fail(id, "@unknownAction");
                     }
                 } catch (SocketTimeoutException exception) {
-                    fail(id, "دریافت پاسخ بیش از حد طول کشید.");
+                    fail(id, "@readTimeout");
                 } catch (UnknownHostException exception) {
-                    fail(id, "دامنهٔ منبع پاسخ نداد.");
+                    fail(id, "@sourceDns");
                 } catch (IllegalArgumentException exception) {
                     fail(id, exception.getMessage());
                 } catch (IOException exception) {
-                    String message = exception.getMessage();
-                    fail(id, message != null && message.matches(".*[\u0600-\u06ff].*") ? message : "دریافت یا آزمون شبکه ناموفق بود.");
+                    fail(id, Messages.safeError(exception.getMessage(), "@networkFailed"));
                 } catch (Exception | LinkageError exception) {
-                    fail(id, "اجرای ابزار اتصال ناموفق بود.");
+                    fail(id, "@coreFailed");
                 }
             });
         }

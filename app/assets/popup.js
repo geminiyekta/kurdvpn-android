@@ -1,84 +1,92 @@
 import { bestNodes } from './profiles.mjs';
 import { $, number, send } from './ui.mjs';
+import { initLanguage, t, translatedError } from './i18n.mjs';
 
 let model = { state: 'idle' };
-let selection = { mode: 'v2ray', node: 'best', master: '' };
+let selection = { node: 'best', master: '' };
 let busy = true;
-let powerPending = false;
-const modes = [...document.querySelectorAll('[data-mode]')];
+let changing;
+let targetMaster = false;
+let revision = 0;
 
-function option(value, text) {
-  return new Option(text, value);
+function engines(mode) {
+  return { v2ray: mode === 'v2ray' || mode === 'chain', master: mode === 'master' || mode === 'chain' };
 }
 
 function showError(message = '') {
-  $('popup-error').textContent = message;
+  $('popup-error').textContent = message ? translatedError(message) : '';
   $('popup-error').hidden = !message;
 }
 
 async function load() {
   const saved = await chrome.storage.local.get(['nodes', 'masters', 'selection']);
   const nodes = (saved.nodes || []).filter(row => row.node && !row.health?.invalid);
-  const preferred = bestNodes(nodes);
   selection = { ...selection, ...saved.selection };
   $('node').replaceChildren(
-    option('best', preferred.length ? 'سریع‌ترین کانفیگ سالم' : 'سریع‌ترین کانفیگ سالم (آزمون لازم است)'),
-    ...nodes.map(row => option(row.id, row.label))
+    new Option(t(bestNodes(nodes).length ? 'fastest' : 'fastestNeedsTest'), 'best'),
+    ...nodes.map(row => new Option(row.label, row.id))
   );
-  $('master').replaceChildren(option('', 'انتخاب پروفایل'), ...(saved.masters || []).map(row => option(row.id, row.label)));
-  if (!nodes.some(row => row.id === selection.node)) selection.node = 'best';
-  $('node').value = selection.node;
+  $('master').replaceChildren(new Option(t('selectProfile'), ''),
+    ...(saved.masters || []).map(row => new Option(row.label, row.id)));
+  $('node').value = nodes.some(row => row.id === selection.node) ? selection.node : 'best';
   $('master').value = selection.master;
-  if (!$('master').value) selection.master = '';
+  selection = { node: $('node').value, master: $('master').value };
 }
 
 function render() {
-  const { state, bridge, active } = model;
-  const waiting = powerPending && !active && selection.mode !== 'v2ray' ? 'در انتظار آماده‌شدن Master DNS…' : 'در حال بررسی…';
-  $('state').textContent = busy ? waiting : { connected: 'متصل', idle: 'قطع', interrupted: 'اتصال دچار اختلال است' }[state];
-  $('connection').dataset.state = busy ? 'pending' : state;
-  $('active-profile').textContent = active ? [active.label, state === 'connected' ? number.format(active.ms) + ' ms' : ''].filter(Boolean).join(' · ') : '';
+  const { state, active, pendingMode } = model;
+  const enabled = engines(active?.mode);
+  const target = engines(pendingMode);
+  const waiting = busy || Boolean(pendingMode);
+  const waitingForMaster = (targetMaster || target.master) && !enabled.master;
+  $('state').textContent = waiting ? t(waitingForMaster ? 'waitingMaster' : 'checking') : t(state);
+  $('connection').dataset.state = waiting ? 'pending' : state;
+  $('active-profile').textContent = active
+    ? [active.label, state === 'connected' ? number.format(active.ms) + ' ms' : ''].filter(Boolean).join(' · ')
+    : '';
   $('active-profile').hidden = !active;
-  $('power').setAttribute('aria-label', active ? 'قطع اتصال' : 'اتصال');
-  $('power').disabled = busy || (!bridge && !active);
-  $('popup-dot').className = 'dot' + (bridge ? ' good' : '');
-  $('popup-bridge').textContent = bridge ? 'هستهٔ اتصال آماده است' : 'هستهٔ اتصال در دسترس نیست';
-  for (const element of modes) {
-    element.setAttribute('aria-pressed', element.dataset.mode === selection.mode);
-    element.disabled = busy || Boolean(active);
+  for (const [engine, field] of [['v2ray', 'node'], ['master', 'master']]) {
+    const activeEngine = enabled[engine];
+    const toggle = $(engine + '-toggle');
+    toggle.disabled = waiting;
+    toggle.setAttribute('aria-checked', String(activeEngine));
+    const changingEngine = changing === engine || (pendingMode && target[engine] !== activeEngine);
+    $(engine + '-state').textContent = t(changingEngine ? 'updating' : activeEngine ? state : 'idle');
+    $(field).disabled = waiting || activeEngine;
   }
-  $('node-field').hidden = selection.mode === 'master';
-  $('master-field').hidden = selection.mode === 'v2ray';
-  for (const id of ['node', 'master']) $(id).disabled = busy || Boolean(active);
 }
 
-async function setSelection(key, value) {
-  selection[key] = value;
-  render();
-  await chrome.storage.local.set({ selection });
-}
-
-for (const element of modes) element.addEventListener('click', () => setSelection('mode', element.dataset.mode));
-$('node').addEventListener('change', event => setSelection('node', event.target.value));
-$('master').addEventListener('change', event => setSelection('master', event.target.value));
-$('dashboard').addEventListener('click', () => chrome.runtime.openOptionsPage());
-$('power').addEventListener('click', async () => {
-  busy = true;
-  powerPending = true;
-  showError();
-  render();
-  try {
-    await chrome.storage.local.set({ selection });
-    model = await send(model.active ? 'disconnect' : 'connect');
-  } catch (error) {
-    showError(error.message);
-    model = await send('status').catch(() => model);
-  } finally {
-    busy = false;
-    powerPending = false;
+for (const [engine, field] of [['v2ray', 'node'], ['master', 'master']]) {
+  $(field).addEventListener('change', () => {
+    selection[field] = $(field).value;
+    chrome.storage.local.set({ selection }).catch(error => showError(error.message));
+  });
+  $(engine + '-toggle').addEventListener('click', async () => {
+    if (busy || model.pendingMode) return;
+    const target = engines(model.active?.mode);
+    target[engine] = !target[engine];
+    revision++;
+    busy = true;
+    changing = engine;
+    targetMaster = target.master;
+    showError();
     render();
-  }
-});
+    try {
+      await chrome.storage.local.set({ selection });
+      model = await send('setEngines', target);
+    } catch (error) {
+      showError(error.message);
+      model = await send('status').catch(() => model);
+    } finally {
+      busy = false;
+      changing = undefined;
+      targetMaster = false;
+      render();
+    }
+  });
+}
+
+initLanguage();
 try {
   await load();
   model = await send('status');
@@ -90,9 +98,10 @@ try {
 }
 setInterval(async () => {
   if (busy) return;
+  const started = revision;
   const status = await send('status').catch(() => null);
-  if (!busy && status) {
+  if (!busy && started === revision && status) {
     model = status;
     render();
   }
-}, 5000);
+}, 2500);

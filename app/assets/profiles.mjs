@@ -1,3 +1,5 @@
+import { t } from './i18n.mjs';
+
 export const LIMIT = 1500;
 export const DEFAULT_FREE_COUNT = 25;
 export const FREE_FEEDS = [
@@ -18,7 +20,7 @@ function decode64(value) {
 }
 
 function requireValue(condition) {
-  if (!condition) throw new Error('قالب کانفیگ پشتیبانی نمی‌شود یا ناقص است.');
+  if (!condition) throw new Error(t('invalidFormat'));
 }
 
 export function parseNode(raw) {
@@ -179,7 +181,7 @@ export function* readFeed(input) {
     if (!raw || raw.startsWith('#')) continue;
     let parsed;
     try { parsed = parseNode(raw); } catch { /* Keep invalid rows available for bulk removal. */ }
-    yield { raw: raw.slice(0, 8192), label: parsed?.label || 'کانفیگ نامعتبر', node: parsed?.node ?? null };
+    yield { raw: raw.slice(0, 8192), label: parsed?.label || t('invalidConfig'), node: parsed?.node ?? null };
   }
 }
 
@@ -250,7 +252,7 @@ export function subscriptionAddress(value) {
   let url;
   try { url = new URL(value.trim()); } catch { /* Report a generic error without the subscription link. */ }
   if (!url || url.href.length > 4096 || url.protocol !== 'https:' || url.username || url.password) {
-    throw new Error('لینک مستقیم HTTPS اشتراک را وارد کنید.');
+    throw new Error(t('httpsRequired'));
   }
   if (url.hostname === 'github.com' && url.pathname.split('/')[3] === 'blob') {
     url = new URL(githubRaw(url.href));
@@ -274,8 +276,8 @@ export function syncSubscription(input, existing, id) {
     if (!incoming.has(key)) incoming.set(key, row);
   }
   if (!incoming.size) {
-    if (/^\s*</.test(input)) throw new Error('سرور اشتراک به‌جای کانفیگ یک صفحهٔ وب برگرداند.');
-    throw new Error('اشتراک کانفیگ قابل استفادهٔ VLESS، VMess، Trojan یا Shadowsocks برنگرداند.');
+    if (/^\s*</.test(input)) throw new Error(t('htmlFeed'));
+    throw new Error(t('noCompatible'));
   }
 
   const rows = [];
