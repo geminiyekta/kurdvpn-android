@@ -17,25 +17,28 @@
   </header>
   <main>
     <div class="connection" id="connection" data-state="idle">
+      <span class="connection-dot" aria-hidden="true"></span>
       <h1 id="state" role="status" data-i18n="checking">لە پشکنین دایە…</h1>
-      <p id="active-profile" dir="auto" hidden></p>
+      <output id="route-latency" dir="ltr" hidden></output>
     </div>
     <div class="engine-list">
-      <section class="panel engine" aria-labelledby="v2ray-title">
-        <header class="engine-header">
-          <div><h2 id="v2ray-title" dir="ltr">V2Ray</h2><p id="v2ray-state" class="engine-state"></p></div>
-          <button type="button" class="engine-switch" id="v2ray-toggle" role="switch" aria-checked="false" aria-labelledby="v2ray-title" disabled></button>
-        </header>
-        <label for="node" data-i18n="config">ڕێکخستن</label>
-        <select id="node" disabled></select>
+      <section class="panel engine engine-v2ray" aria-labelledby="v2ray-title">
+        <h2 id="v2ray-title" dir="ltr">V2Ray</h2>
+        <button type="button" class="engine-power" id="v2ray-toggle" aria-pressed="false" aria-label="V2Ray" disabled>
+          <span class="power-glyph" aria-hidden="true"></span>
+        </button>
+        <p id="v2ray-state" class="engine-state" aria-live="polite"></p>
+        <label class="sr-only" for="node" data-i18n="config"></label>
+        <select id="node" dir="auto" disabled></select>
       </section>
-      <section class="panel engine" aria-labelledby="master-title">
-        <header class="engine-header">
-          <div><h2 id="master-title" dir="ltr">Master DNS</h2><p id="master-state" class="engine-state"></p></div>
-          <button type="button" class="engine-switch" id="master-toggle" role="switch" aria-checked="false" aria-labelledby="master-title" disabled></button>
-        </header>
-        <label for="master" data-i18n="profile">پرۆفایل</label>
-        <select id="master" disabled></select>
+      <section class="panel engine engine-master" aria-labelledby="master-title">
+        <h2 id="master-title" dir="ltr">Master DNS</h2>
+        <button type="button" class="engine-power" id="master-toggle" aria-pressed="false" aria-label="Master DNS" disabled>
+          <span class="power-glyph" aria-hidden="true"></span>
+        </button>
+        <p id="master-state" class="engine-state" aria-live="polite"></p>
+        <label class="sr-only" for="master" data-i18n="profile"></label>
+        <select id="master" dir="auto" disabled></select>
       </section>
     </div>
     <p id="popup-error" class="form-error" role="alert" hidden></p>

@@ -94,18 +94,49 @@ final class Engine {
             }
         }
         long probe(boolean fallback, int timeout) throws Exception {
+            return probe(fallback, timeout, null);
+        }
+        long probe(boolean fallback, int timeout, Probe probe) throws Exception {
             long start = System.nanoTime();
             try {
-                transfer(new URL(HEALTH), httpPort, 204, 0, timeout);
+                transfer(new URL(HEALTH), httpPort, 204, 0, timeout, probe);
             } catch (IOException exception) {
+                if (probe != null) probe.check();
                 if (!fallback) throw exception;
                 start = System.nanoTime();
-                transfer(new URL(BACKUP), httpPort, 200, -1, timeout);
+                transfer(new URL(BACKUP), httpPort, 200, -1, timeout, probe);
             }
             return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
         }
         @Override public void close() {
             try { controller.stopLoop(); } catch (Exception ignored) {}
+        }
+    }
+
+    static final class Probe {
+        private boolean cancelled;
+        private HttpURLConnection connection;
+
+        synchronized void check() throws IOException {
+            if (cancelled || Thread.currentThread().isInterrupted()) throw new IOException("@connectCancelled");
+        }
+
+        synchronized void attach(HttpURLConnection current) throws IOException {
+            check();
+            connection = current;
+        }
+
+        synchronized void detach() { connection = null; }
+
+        synchronized void cancel() {
+            cancelled = true;
+            HttpURLConnection current = connection;
+            connection = null;
+            if (current != null) {
+                new Thread(() -> {
+                    try { current.disconnect(); } catch (RuntimeException ignored) {}
+                }, "KurdVPN-abort-probe").start();
+            }
         }
     }
 
@@ -178,12 +209,17 @@ final class Engine {
     }
 
     private static void transfer(URL target, int port, int expected, int size, int timeout) throws IOException {
+        transfer(target, port, expected, size, timeout, null);
+    }
+
+    private static void transfer(URL target, int port, int expected, int size, int timeout, Probe probe) throws IOException {
         Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", port));
         HttpURLConnection connection = (HttpURLConnection) target.openConnection(proxy);
         try {
             connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(timeout);
             connection.setReadTimeout(timeout);
+            if (probe != null) probe.attach(connection);
             if (connection.getResponseCode() != expected) throw new IOException("@probeFailed");
             if (size > 0) {
                 try (InputStream input = connection.getInputStream()) {
@@ -196,7 +232,10 @@ final class Engine {
                     if (total != size) throw new IOException("@speedIncomplete");
                 }
             }
-        } finally { connection.disconnect(); }
+        } finally {
+            if (probe != null) probe.detach();
+            connection.disconnect();
+        }
     }
 
     static String download(String value, boolean subscription, int proxyPort) throws Exception {

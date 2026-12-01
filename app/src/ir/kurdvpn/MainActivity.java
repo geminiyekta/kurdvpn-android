@@ -31,6 +31,7 @@ public final class MainActivity extends Activity {
     private static final ExecutorService TASKS = Executors.newFixedThreadPool(4);
     private WebView browser;
     private Pending permission;
+    private int permissionCode = 1024;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -102,7 +103,8 @@ public final class MainActivity extends Activity {
         Intent prompt = VpnService.prepare(this);
         if (prompt != null) {
             permission = action;
-            startActivityForResult(prompt, 7);
+            permissionCode = permissionCode == 32000 ? 1024 : permissionCode + 1;
+            startActivityForResult(prompt, permissionCode);
         } else startConnection(action);
     }
 
@@ -115,7 +117,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 7 && permission != null) {
+        if (requestCode == permissionCode && permission != null) {
             Pending action = permission;
             permission = null;
             if (resultCode == RESULT_OK) startConnection(action);
@@ -176,6 +178,19 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> connect(new Pending(id, request)));
                 return;
             }
+            if ("/cancel".equals(operation)) {
+                runOnUiThread(() -> {
+                    String attempt = request.optString("attemptId");
+                    if (permission != null && attempt.equals(permission.request.optString("attemptId"))) {
+                        Pending previous = permission;
+                        permission = null;
+                        fail(previous.id, "@connectCancelled");
+                    }
+                    KurdService.cancelConnection(attempt);
+                    respond(id, "{}", false);
+                });
+                return;
+            }
             if ("/disconnect".equals(operation)) {
                 KurdService.disconnect().whenComplete((result, error) -> {
                     if (error == null) respond(id, result.toString(), false);
@@ -183,12 +198,14 @@ public final class MainActivity extends Activity {
                 });
                 return;
             }
+            if ("/status".equals(operation)) {
+                try { respond(id, KurdService.status().toString(), false); }
+                catch (Exception exception) { fail(id, "@coreFailed"); }
+                return;
+            }
             TASKS.execute(() -> {
                 try {
                     switch (operation) {
-                        case "/status":
-                            respond(id, KurdService.status().toString(), false);
-                            break;
                         case "/test":
                             Engine.init(getApplicationContext());
                             respond(id, Engine.test(request).toString(), false);

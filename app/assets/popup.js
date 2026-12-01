@@ -2,11 +2,15 @@ import { bestNodes } from './profiles.mjs';
 import { $, number, send } from './ui.mjs';
 import { initLanguage, t, translatedError } from './i18n.mjs';
 
+const controls = [
+  { engine: 'v2ray', field: 'node', name: 'V2Ray' },
+  { engine: 'master', field: 'master', name: 'Master DNS' }
+];
+
 let model = { state: 'idle' };
 let selection = { node: 'best', master: '' };
-let busy = true;
-let changing;
-let targetMaster = false;
+let loading = true;
+let operation;
 let revision = 0;
 
 function engines(mode) {
@@ -33,57 +37,100 @@ async function load() {
   selection = { node: $('node').value, master: $('master').value };
 }
 
+function pendingOperation() {
+  if (operation) return operation;
+  if (!model.pendingAttempt) return null;
+  const before = engines(model.active?.mode);
+  const target = engines(model.pendingMode);
+  const engine = controls.some(control => control.engine === model.pendingEngine) ? model.pendingEngine
+    : controls.find(control => before[control.engine] !== target[control.engine])?.engine;
+  return { id: model.pendingAttempt, engine, cancellable: true };
+}
+
 function render() {
-  const { state, active, pendingMode } = model;
+  const { state, active } = model;
   const enabled = engines(active?.mode);
-  const target = engines(pendingMode);
-  const waiting = busy || Boolean(pendingMode);
-  const waitingForMaster = (targetMaster || target.master) && !enabled.master;
-  $('state').textContent = waiting ? t(waitingForMaster ? 'waitingMaster' : 'checking') : t(state);
-  $('connection').dataset.state = waiting ? 'pending' : state;
-  $('active-profile').textContent = active
-    ? [active.label, state === 'connected' ? number.format(active.ms) + ' ms' : ''].filter(Boolean).join(' · ')
-    : '';
-  $('active-profile').hidden = !active;
-  for (const [engine, field] of [['v2ray', 'node'], ['master', 'master']]) {
+  const pending = pendingOperation();
+  const waiting = loading || Boolean(pending);
+  const globalState = active ? state : waiting ? 'checking' : 'idle';
+  $('state').textContent = t(globalState);
+  $('connection').dataset.state = active ? state : waiting ? 'pending' : state;
+  $('route-latency').hidden = state !== 'connected' || !Number.isFinite(active?.ms);
+  if (!$('route-latency').hidden) $('route-latency').textContent = number.format(active.ms) + ' ms';
+
+  for (const { engine, field, name } of controls) {
     const activeEngine = enabled[engine];
-    const toggle = $(engine + '-toggle');
-    toggle.disabled = waiting;
-    toggle.setAttribute('aria-checked', String(activeEngine));
-    const changingEngine = changing === engine || (pendingMode && target[engine] !== activeEngine);
-    $(engine + '-state').textContent = t(changingEngine ? 'updating' : activeEngine ? state : 'idle');
-    $(field).disabled = waiting || activeEngine;
+    const changing = pending?.engine === engine;
+    const canCancel = changing && pending.cancellable && !pending.cancelling;
+    const power = $(engine + '-toggle');
+    const card = power.closest('.engine');
+    const status = changing ? pending.cancelling ? 'cancelling' : 'connecting' : activeEngine ? state : 'idle';
+    card.dataset.state = changing ? 'pending' : activeEngine ? state : 'idle';
+    power.dataset.action = canCancel ? 'cancel' : changing ? 'wait' : 'power';
+    power.disabled = waiting && !canCancel;
+    const action = canCancel ? 'cancelEngine' : changing ? status : activeEngine ? 'disconnectEngine' : 'connectEngine';
+    power.setAttribute('aria-label', t(action, { name }));
+    if (changing) power.removeAttribute('aria-pressed');
+    else power.setAttribute('aria-pressed', String(activeEngine));
+    $(engine + '-state').textContent = t(status);
+    $(field).disabled = loading || activeEngine || changing;
   }
 }
 
-for (const [engine, field] of [['v2ray', 'node'], ['master', 'master']]) {
+async function cancel(pending) {
+  ++revision;
+  operation = { ...pending, cancelling: true };
+  showError();
+  render();
+  try {
+    model = await send('cancelEngine', { attemptId: pending.id });
+  } catch (error) {
+    showError(error.message);
+    model = await send('status').catch(() => model);
+  } finally {
+    operation = undefined;
+    render();
+  }
+}
+
+async function toggle(engine) {
+  const pending = pendingOperation();
+  if (pending) {
+    if (pending.engine === engine && pending.cancellable && !pending.cancelling) await cancel(pending);
+    return;
+  }
+  if (loading) return;
+  const target = engines(model.active?.mode);
+  target[engine] = !target[engine];
+  const id = crypto.randomUUID();
+  const started = ++revision;
+  operation = { id, engine, cancellable: target.v2ray || target.master };
+  showError();
+  render();
+  try {
+    await chrome.storage.local.set({ selection });
+    if (started !== revision) return;
+    const result = await send('setEngines', { ...target, attemptId: id, engine });
+    if (started === revision) model = result;
+  } catch (error) {
+    if (started !== revision) return;
+    showError(error.message);
+    const status = await send('status').catch(() => null);
+    if (status && started === revision) model = status;
+  } finally {
+    if (started === revision) {
+      operation = undefined;
+      render();
+    }
+  }
+}
+
+for (const { engine, field } of controls) {
   $(field).addEventListener('change', () => {
     selection[field] = $(field).value;
     chrome.storage.local.set({ selection }).catch(error => showError(error.message));
   });
-  $(engine + '-toggle').addEventListener('click', async () => {
-    if (busy || model.pendingMode) return;
-    const target = engines(model.active?.mode);
-    target[engine] = !target[engine];
-    revision++;
-    busy = true;
-    changing = engine;
-    targetMaster = target.master;
-    showError();
-    render();
-    try {
-      await chrome.storage.local.set({ selection });
-      model = await send('setEngines', target);
-    } catch (error) {
-      showError(error.message);
-      model = await send('status').catch(() => model);
-    } finally {
-      busy = false;
-      changing = undefined;
-      targetMaster = false;
-      render();
-    }
-  });
+  $(engine + '-toggle').addEventListener('click', () => toggle(engine));
 }
 
 initLanguage();
@@ -93,15 +140,15 @@ try {
 } catch (error) {
   showError(error.message);
 } finally {
-  busy = false;
+  loading = false;
   render();
 }
 setInterval(async () => {
-  if (busy) return;
+  if (loading || operation) return;
   const started = revision;
   const status = await send('status').catch(() => null);
-  if (!busy && started === revision && status) {
+  if (!operation && started === revision && status) {
     model = status;
     render();
   }
-}, 2500);
+}, 1800);

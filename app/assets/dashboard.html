@@ -18,7 +18,6 @@
       <button type="button" class="nav-button" data-section="subscriptions"><i class="nav-icon">↻</i><span data-i18n="subscriptions"></span></button>
       <button type="button" class="nav-button" data-section="masters"><i class="nav-icon">◎</i>Master DNS</button>
     </nav>
-    <div class="sidebar-foot"><span class="dot" id="bridge-dot"></span><span id="bridge-state"><span data-i18n="checking"></span></span></div>
   </aside>
   <main>
     <section id="nodes">
@@ -50,6 +49,7 @@
           <label class="sr-only" for="search"><span data-i18n="search"></span></label><input id="search" type="search" data-i18n-placeholder="search">
         </div>
         <div class="actions">
+          <label class="select-visible"><input type="checkbox" id="select-page" data-i18n-aria="selectPage"><span data-i18n="selectPageShort"></span></label>
           <button type="button" id="scan"><span data-i18n="testConnection"></span></button>
           <button type="button" id="speed"><span data-i18n="testSpeed"></span></button>
           <button type="button" class="danger subtle" id="purge"><span data-i18n="purgeInvalid"></span></button>
@@ -58,7 +58,7 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th><input type="checkbox" id="select-page" data-i18n-aria="selectPage"></th><th><span data-i18n="config"></span></th><th><span data-i18n="status"></span></th><th><span data-i18n="latency"></span></th><th><span data-i18n="download"></span></th><th><span class="sr-only"><span data-i18n="actions"></span></span></th></tr></thead>
+            <thead><tr><th></th><th><span data-i18n="config"></span></th><th><span data-i18n="status"></span></th><th><span data-i18n="latency"></span></th><th><span data-i18n="download"></span></th><th><span class="sr-only"><span data-i18n="actions"></span></span></th></tr></thead>
             <tbody id="rows"></tbody>
           </table>
           <p class="empty" id="empty-nodes"><span data-i18n="emptyNodes"></span></p>

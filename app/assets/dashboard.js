@@ -1,5 +1,5 @@
 import { dateTime, initLanguage, t, translatedError } from './i18n.mjs';
-import { $, button, number, send } from './ui.mjs';
+import { $, iconButton, number, send } from './ui.mjs';
 import { DEFAULT_FREE_COUNT, LIMIT, subscriptionAddress } from './profiles.mjs';
 
 const pageSize = 25;
@@ -80,7 +80,8 @@ function renderNodes() {
     if (row.speed?.error) speed.title = translatedError(row.speed.error);
     const actions = cell();
     actions.className = 'row-actions';
-    actions.append(button(t('edit'), () => openNode(row)), button(t('delete'), () => removeNodes([row.id]), 'subtle danger'));
+    actions.append(iconButton('edit', t('edit'), () => openNode(row)),
+      iconButton('delete', t('delete'), () => removeNodes([row.id]), 'subtle danger'));
     tr.append(select, label, status, latency, speed, actions);
     return tr;
   });
@@ -336,9 +337,9 @@ function renderSubscriptions() {
     const actions = document.createElement('div');
     actions.className = 'subscription-actions';
     const busy = pendingSubscriptions.has(subscription.id);
-    const refresh = button(busy ? t('fetching') : t('refresh'), () => refreshSubscription(subscription), '');
-    const edit = button(t('edit'), () => openSubscription(subscription));
-    const remove = button(t('delete'), async () => {
+    const refresh = iconButton('refresh', t(busy ? 'fetching' : 'refresh'), () => refreshSubscription(subscription), '');
+    const edit = iconButton('edit', t('edit'), () => openSubscription(subscription));
+    const remove = iconButton('delete', t('delete'), async () => {
       if (!confirm(t('confirmSub'))) return;
       try { await send('deleteSubscription', { id: subscription.id }); }
       catch (error) { notify(translatedError(error.message), true); }
@@ -369,7 +370,7 @@ function renderMasters() {
     description.append(label, details);
     const actions = document.createElement('div');
     actions.className = 'row-actions';
-    actions.append(button(t('edit'), () => openMaster(profile)), button(t('delete'), async () => {
+    actions.append(iconButton('edit', t('edit'), () => openMaster(profile)), iconButton('delete', t('delete'), async () => {
       if (!confirm(t('confirmMaster'))) return;
       try { await send('deleteMaster', { id: profile.id }); }
       catch (error) { notify(translatedError(error.message), true); }
@@ -426,11 +427,6 @@ $('subscription-dialog').addEventListener('cancel', event => {
   if ($('save-subscription').disabled) event.preventDefault();
 });
 
-async function bridgeStatus() {
-  const status = await send('status').catch(() => ({}));
-  $('bridge-dot').className = 'dot' + (status.bridge ? ' good' : '');
-  $('bridge-state').textContent = status.bridge ? t('coreReady') : t('coreMissing');
-}
 for (const nav of document.querySelectorAll('[data-section]')) {
   nav.addEventListener('click', () => {
     for (const item of document.querySelectorAll('[data-section]')) {
@@ -466,4 +462,3 @@ $('free-count').value = saved.freeCount ?? DEFAULT_FREE_COUNT;
 renderNodes();
 renderMasters();
 renderSubscriptions();
-bridgeStatus();

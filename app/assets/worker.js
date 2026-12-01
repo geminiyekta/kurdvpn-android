@@ -7,7 +7,7 @@ import {
 const storage = chrome.storage.local;
 let mutations = Promise.resolve();
 let testing = false;
-let switching = false;
+let switching;
 const syncing = new Set();
 
 async function api(path, payload = {}) {
@@ -15,17 +15,18 @@ async function api(path, payload = {}) {
 }
 
 async function current() {
-  const { route, pendingMode } = await api('/status');
+  const { route, pendingMode, pendingEngine, pendingAttempt } = await api('/status');
   return {
     state: route ? route.alive ? 'connected' : 'interrupted' : 'idle',
-    bridge: true, active: route, pendingMode
+    active: route, pendingMode, pendingEngine, pendingAttempt
   };
 }
 
-async function setEngines({ v2ray, master }) {
+async function setEngines({ v2ray, master, attemptId, engine }) {
   if (typeof v2ray !== 'boolean' || typeof master !== 'boolean') throw new Error(t('invalidRoute'));
   if (switching) throw new Error(t('busyRoute'));
-  switching = true;
+  const attempt = { id: attemptId, cancelled: false };
+  switching = attempt;
   try {
     if (!v2ray && !master) {
       await api('/disconnect');
@@ -44,19 +45,28 @@ async function setEngines({ v2ray, master }) {
     if (!candidates.length) throw new Error(t('nodeRequired'));
     let lastError;
     for (const candidate of candidates) {
+      if (attempt.cancelled) throw new Error('@connectCancelled');
       try {
         await api('/connect', { mode, keepV2ray, keepMaster, node: candidate?.node, profile,
-          nodeLabel: candidate?.label, masterLabel: profile?.label });
+          nodeLabel: candidate?.label, masterLabel: profile?.label, attemptId, engine });
         return current();
       } catch (error) {
-        if (error.message === '@vpnDenied') throw error;
+        if (attempt.cancelled || ['@vpnDenied', '@connectCancelled'].includes(error.message)) throw error;
         lastError = error;
       }
     }
     throw lastError;
   } finally {
-    switching = false;
+    if (switching === attempt) switching = undefined;
   }
+}
+
+async function cancelEngine({ attemptId }) {
+  const attempt = switching?.id === attemptId ? switching : undefined;
+  if (attempt) attempt.cancelled = true;
+  await api('/cancel', { attemptId });
+  if (switching === attempt) switching = undefined;
+  return current();
 }
 
 async function fetchFeed(url, subscription = false) {
@@ -201,6 +211,7 @@ async function scan(ids, speed) {
 const actions = {
   status: current,
   setEngines,
+  cancelEngine,
   import: async ({ raw }) => {
     if (typeof raw !== 'string' || raw.length > 1_500_000) throw new Error(t('inputTooLarge'));
     return updateNodes(nodes => importNodes(raw, nodes));

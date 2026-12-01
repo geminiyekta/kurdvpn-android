@@ -1,11 +1,9 @@
-{  "language": ["زمان", "زبان", "Language"],
+{
+  "language": ["زمان", "زبان", "Language"],
   "mainNavigation": ["ڕێنوێنی سەرەکی", "ناوبری اصلی", "Main navigation"],
   "dashboard": ["داشبۆرد", "داشبورد", "Dashboard"],
   "connection": ["پەیوەندی", "اتصال", "Connection"],
   "checking": ["لە پشکنین دایە…", "در حال بررسی…", "Checking…"],
-  "updating": ["لە نوێکردنەوەدایە…", "در حال به‌روزرسانی…", "Updating…"],
-  "checkingMaster": ["لە چاوەڕوانی Master DNS دایە…", "در انتظار آماده‌شدن Master DNS…", "Waiting for Master DNS…"],
-  "waitingMaster": ["چاوەڕوانی Master DNS…", "در انتظار آماده‌شدن Master DNS…", "Waiting for Master DNS…"],
   "connected": ["پەیوەستە", "متصل", "Connected"],
   "idle": ["ناپەیوەستە", "قطع", "Disconnected"],
   "interrupted": ["پەیوەندی کێشەی هەیە", "اتصال دچار اختلال است", "Connection interrupted"],
@@ -106,8 +104,6 @@
   "editMaster": ["دەستکاریکردنی پرۆفایلی Master DNS", "ویرایش پروفایل Master DNS", "Edit Master DNS profile"],
   "checkMaster": ["ناو، دۆمەین، Resolver و کلیلی گونجاو بپشکنە.", "نام، دامنه‌ها، resolverها و کلید متناسب با رمزگذاری را بررسی کنید.", "Check the name, domains, resolvers and encryption key."],
   "profileSaved": ["پرۆفایل پاشەکەوت کرا.", "پروفایل ذخیره شد.", "Profile saved."],
-  "coreReady": ["هەستەی پەیوەندی ئامادەیە", "هستهٔ اتصال آماده است", "Connection core ready"],
-  "coreMissing": ["هەستەی پەیوەندی بەردەست نییە", "هستهٔ اتصال در دسترس نیست", "Connection core unavailable"],
   "bridgeReply": ["بەرنامەکە وەڵامی نەدایەوە.", "برنامه پاسخ نداد.", "The app did not respond."],
   "invalidAppResponse": ["وەڵامی بەرنامەکە نادروستە.", "پاسخ برنامه نامعتبر است.", "Invalid app response."],
   "dbOpen": ["بیرگەی ناوخۆیی نەکرایەوە.", "حافظهٔ محلی باز نشد.", "Local storage could not be opened."],
@@ -192,5 +188,11 @@
   "badEncryption": ["کلیل یان شفرەکردن نادروستە.", "کلید یا رمزگذاری معتبر نیست.", "Invalid key or encryption method."],
   "resolverLimit": ["١ تا ١٢٨ Resolver پێویستە.", "بین ۱ تا ۱۲۸ resolver لازم است.", "Enter between 1 and 128 resolvers."],
   "badResolver": ["ناونیشانی Resolver نادروستە.", "آدرس resolver معتبر نیست.", "Invalid resolver address."],
-  "resolverRange": ["مەودای Resolver دەبێ زۆرترین ۲۵۶ ناونیشان بێت.", "بازهٔ resolver حداکثر ۲۵۶ آدرس است.", "A resolver range can contain up to 256 addresses."]
+  "resolverRange": ["مەودای Resolver دەبێ زۆرترین ۲۵۶ ناونیشان بێت.", "بازهٔ resolver حداکثر ۲۵۶ آدرس است.", "A resolver range can contain up to 256 addresses."],
+  "connectEngine": ["{name} پەیوەست بکە", "اتصال {name}", "Connect {name}"],
+  "disconnectEngine": ["پەیوەندی {name} بپچڕێنە", "قطع اتصال {name}", "Disconnect {name}"],
+  "cancelEngine": ["پەیوەستبوونی {name} هەڵبوەشێنەوە", "لغو اتصال {name}", "Cancel {name} connection"],
+  "cancelling": ["هەڵوەشاندنەوە…", "در حال لغو…", "Cancelling…"],
+  "connectCancelled": ["پەیوەستبوون هەڵوەشایەوە.", "اتصال لغو شد.", "Connection attempt cancelled."],
+  "selectPageShort": ["هەڵبژاردن", "انتخاب", "Select"]
 }

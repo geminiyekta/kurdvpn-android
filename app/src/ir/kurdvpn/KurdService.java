@@ -20,6 +20,9 @@ import java.nio.file.Files;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -29,9 +32,10 @@ public final class KurdService extends VpnService {
     private static final String CHANNEL = "kurdvpn";
     private static final ScheduledExecutorService WORKER = Executors.newSingleThreadScheduledExecutor();
     private static volatile JSONObject connection;
-    private static volatile String targetMode;
     private static volatile int proxyPort;
-    private static CompletableFuture<JSONObject> pending;
+    private static final ExecutorService PREPARATION = Executors.newFixedThreadPool(3);
+    private static final ScheduledExecutorService MONITOR = Executors.newSingleThreadScheduledExecutor();
+    private static Attempt pending;
     private static CompletableFuture<JSONObject> stopping;
     private static KurdService instance;
     private volatile boolean cancelled;
@@ -48,30 +52,84 @@ public final class KurdService extends VpnService {
     private int failedProbes;
     private String endError = "@vpnStopped";
 
+    private static final class Attempt {
+        final JSONObject request;
+        final String id;
+        final CompletableFuture<JSONObject> result = new CompletableFuture<>();
+        final CompletableFuture<Prepared> ready = new CompletableFuture<>();
+        final Engine.Probe probe = new Engine.Probe();
+        volatile boolean cancelled;
+        Future<?> task;
+        boolean queued;
+
+        Attempt(JSONObject request) {
+            this.request = request;
+            this.id = request.optString("attemptId", UUID.randomUUID().toString());
+        }
+
+        void check() throws IOException {
+            if (cancelled || Thread.currentThread().isInterrupted()) throw new IOException("@connectCancelled");
+        }
+
+        void cancel(String reason) {
+            cancelled = true;
+            probe.cancel();
+            if (task != null) task.cancel(true);
+            IOException error = new IOException(reason);
+            ready.completeExceptionally(error);
+            result.completeExceptionally(error);
+        }
+    }
+
+    private static final class Prepared implements AutoCloseable {
+        Engine.Route route;
+        Engine.Master master;
+        boolean ownsMaster;
+        JSONObject node;
+        String nodeName = "";
+        String masterProfile;
+        String masterName = "";
+        long latency;
+
+        @Override public void close() {
+            if (route != null) route.close();
+            if (ownsMaster && master != null) master.close();
+        }
+    }
+
     static synchronized CompletableFuture<JSONObject> connect(Context context, JSONObject request) {
         if (pending != null || stopping != null || (instance != null && instance.cancelled)) {
             return failed("@busyRoute");
         }
-        pending = new CompletableFuture<>();
-        CompletableFuture<JSONObject> result = pending;
-        targetMode = request.optString("mode");
-        String payload = request.toString();
+        Attempt attempt = new Attempt(request);
+        pending = attempt;
         if (instance != null) {
-            KurdService active = instance;
-            WORKER.execute(() -> active.startRoute(payload));
-            return result;
+            instance.enqueue(attempt);
+        } else {
+            try {
+                context.startForegroundService(new Intent(context, KurdService.class).putExtra("attempt", attempt.id));
+            } catch (RuntimeException exception) {
+                pending = null;
+                attempt.result.completeExceptionally(new IOException("@vpnStart"));
+            }
         }
-        try {
-            context.startForegroundService(new Intent(context, KurdService.class).putExtra("payload", payload));
-        } catch (RuntimeException exception) {
-            pending = null;
-            targetMode = null;
-            result.completeExceptionally(new IOException("@vpnStart"));
-        }
-        return result;
+        return attempt.result;
+    }
+
+    static synchronized void cancelConnection(String id) {
+        if (pending == null || !pending.id.equals(id)) return;
+        Attempt attempt = pending;
+        pending = null;
+        attempt.cancel("@connectCancelled");
+        if (instance != null) instance.scheduleIdleStop();
     }
 
     static synchronized CompletableFuture<JSONObject> disconnect() {
+        if (pending != null) {
+            Attempt attempt = pending;
+            pending = null;
+            attempt.cancel("@routeStopped");
+        }
         if (stopping != null) return stopping;
         if (instance == null) return CompletableFuture.completedFuture(new JSONObject());
         CompletableFuture<JSONObject> result = new CompletableFuture<>();
@@ -88,11 +146,11 @@ public final class KurdService extends VpnService {
 
     static int proxyPort() { return proxyPort; }
 
-    static JSONObject status() throws Exception {
-        JSONObject current = connection;
-        String target = targetMode;
-        return CoreConfig.object("master", true, "route", current != null ? current : JSONObject.NULL,
-            "pendingMode", target != null ? target : JSONObject.NULL);
+    static synchronized JSONObject status() throws Exception {
+        return CoreConfig.object("master", true, "route", connection != null ? connection : JSONObject.NULL,
+            "pendingMode", pending != null ? pending.request.optString("mode") : JSONObject.NULL,
+            "pendingEngine", pending != null ? pending.request.optString("engine") : JSONObject.NULL,
+            "pendingAttempt", pending != null ? pending.id : JSONObject.NULL);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -100,100 +158,145 @@ public final class KurdService extends VpnService {
             disconnect();
             return START_NOT_STICKY;
         }
-        String payload = intent == null ? null : intent.getStringExtra("payload");
-        if (payload == null) {
+        if (intent == null || intent.getStringExtra("attempt") == null) {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
         synchronized (KurdService.class) {
-            if (instance == this) return START_NOT_STICKY;
-            instance = this;
+            if (instance != this) {
+                instance = this;
+                try {
+                    startForeground(23, notification("connecting"));
+                } catch (RuntimeException exception) {
+                    endError = "@vpnBackground";
+                    stopSelf();
+                    return START_NOT_STICKY;
+                }
+            }
+            if (pending != null) enqueue(pending);
+            else scheduleIdleStop();
         }
-        try {
-            startForeground(23, notification("connecting"));
-        } catch (RuntimeException exception) {
-            endError = "@vpnBackground";
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        WORKER.execute(() -> startRoute(payload));
         return START_NOT_STICKY;
     }
 
-    private void startRoute(String payload) {
-        Engine.Route candidate = null;
-        Engine.Master candidateMaster = null;
-        String profileSignature = null;
-        String candidateMasterName = "";
+    private void enqueue(Attempt attempt) {
+        if (attempt.queued) return;
+        attempt.queued = true;
+        WORKER.execute(() -> startRoute(attempt));
+    }
+
+    private void scheduleIdleStop() {
+        WORKER.schedule(() -> {
+            synchronized (KurdService.class) {
+                if (instance == this && pending == null && connection == null && !cancelled) {
+                    cancelled = true;
+                    stopSelf();
+                }
+            }
+        }, 3, TimeUnit.SECONDS);
+    }
+
+    private void startRoute(Attempt attempt) {
+        Prepared candidate = null;
         String failure = null;
         try {
-            if (cancelled) throw new IOException("@routeStopped");
-            JSONObject request = new JSONObject(payload);
+            synchronized (KurdService.class) {
+                if (pending != attempt || cancelled) return;
+                Engine.Master previousMaster = master;
+                String previousMasterProfile = masterProfile;
+                String previousMasterName = masterName;
+                JSONObject previousNode = nodeConfig;
+                String previousNodeName = nodeName;
+                attempt.task = PREPARATION.submit(() -> prepareRoute(
+                    attempt, previousNode, previousNodeName, previousMaster, previousMasterProfile, previousMasterName));
+            }
+            candidate = attempt.ready.get();
+            synchronized (KurdService.class) {
+                if (pending != attempt || cancelled) return;
+                String mode = attempt.request.getString("mode");
+                JSONObject result = CoreConfig.object("session", UUID.randomUUID().toString(), "alive", true,
+                    "mode", mode, "label", candidate.nodeName.isEmpty() ? candidate.masterName
+                        : candidate.masterName.isEmpty() ? candidate.nodeName : candidate.nodeName + " + " + candidate.masterName,
+                    "ms", candidate.latency);
+                if (tun == null) establishTunnel();
+                switchTunnel(candidate.route);
+                Engine.Route previousRoute = route;
+                Engine.Master previousMaster = master;
+                route = candidate.route;
+                nodeConfig = candidate.node;
+                nodeName = candidate.nodeName;
+                master = candidate.master;
+                masterProfile = candidate.masterProfile;
+                masterName = candidate.masterName;
+                candidate.route = null;
+                candidate.ownsMaster = false;
+                failedProbes = 0;
+                proxyPort = route.httpPort;
+                connection = result;
+                pending = null;
+                attempt.result.complete(result);
+                if (previousRoute != null) PREPARATION.execute(previousRoute::close);
+                if (previousMaster != null && previousMaster != master) PREPARATION.execute(previousMaster::close);
+            }
+            if (monitoring == null) monitoring = MONITOR.scheduleWithFixedDelay(this::checkRoute, 30, 30, TimeUnit.SECONDS);
+            refreshNotification();
+        } catch (ExecutionException exception) {
+            failure = Messages.safeError(exception.getCause().getMessage(), "@coreTunnelStart");
+        } catch (Exception | LinkageError exception) {
+            failure = Messages.safeError(exception.getMessage(), "@coreTunnelStart");
+        } finally {
+            if (candidate != null) candidate.close();
+        }
+        if (failure != null) {
+            synchronized (KurdService.class) {
+                if (pending != attempt) return;
+                pending = null;
+                if (connection == null && tun != null) closeRoute();
+                attempt.result.completeExceptionally(new IOException(failure));
+                scheduleIdleStop();
+            }
+        }
+    }
+
+    private void prepareRoute(Attempt attempt, JSONObject previousNode, String previousNodeName,
+                              Engine.Master previousMaster, String previousMasterProfile, String previousMasterName) {
+        Prepared candidate = new Prepared();
+        boolean handedOff = false;
+        try {
+            attempt.check();
+            JSONObject request = attempt.request;
             String mode = request.getString("mode");
             if (!"master".equals(mode) && !"chain".equals(mode) && !"v2ray".equals(mode)) {
                 throw new IllegalArgumentException("@invalidRoute");
             }
             Engine.init(this);
             if (!"v2ray".equals(mode)) {
-                boolean keepMaster = request.optBoolean("keepMaster") && masterProfile != null;
-                JSONObject profile = keepMaster ? new JSONObject(masterProfile) : request.getJSONObject("profile");
-                candidateMasterName = keepMaster ? masterName : request.optString("masterLabel");
-                profileSignature = profile.toString();
-                candidateMaster = profileSignature.equals(masterProfile) && master != null && master.alive()
-                    ? master : new Engine.Master(this, profile, () -> cancelled);
-            }
-            boolean keepNode = request.optBoolean("keepV2ray") && nodeConfig != null;
-            JSONObject node = "master".equals(mode) ? null : keepNode ? nodeConfig : request.getJSONObject("node");
-            String candidateNodeName = node == null ? "" : keepNode ? nodeName : request.optString("nodeLabel");
-            candidate = new Engine.Route(node, candidateMaster == null ? 0 : candidateMaster.port, true);
-            long latency = candidate.probe(true, candidateMaster == null ? 6500 : 12000);
-            if (cancelled) throw new IOException("@routeStopped");
-
-            JSONObject result = CoreConfig.object("session", UUID.randomUUID().toString(), "alive", true,
-                "mode", mode, "label", candidateNodeName.isEmpty() ? candidateMasterName
-                    : candidateMasterName.isEmpty() ? candidateNodeName : candidateNodeName + " + " + candidateMasterName,
-                "ms", latency);
-            if (tun == null) establishTunnel();
-            switchTunnel(candidate);
-            Engine.Route previousRoute = route;
-            Engine.Master previousMaster = master;
-            route = candidate;
-            nodeConfig = node;
-            nodeName = candidateNodeName;
-            master = candidateMaster;
-            masterProfile = profileSignature;
-            masterName = candidateMasterName;
-            if (previousRoute != null) previousRoute.close();
-            if (previousMaster != null && previousMaster != master) previousMaster.close();
-            failedProbes = 0;
-            synchronized (KurdService.class) {
-                if (cancelled) throw new IOException("@routeStopped");
-                proxyPort = route.httpPort;
-                connection = result;
-                targetMode = null;
-                if (pending != null) {
-                    CompletableFuture<JSONObject> completed = pending;
-                    pending = null;
-                    completed.complete(result);
+                boolean keepMaster = request.optBoolean("keepMaster") && previousMasterProfile != null;
+                JSONObject profile = keepMaster ? new JSONObject(previousMasterProfile) : request.getJSONObject("profile");
+                candidate.masterName = keepMaster ? previousMasterName : request.optString("masterLabel");
+                candidate.masterProfile = profile.toString();
+                if (candidate.masterProfile.equals(previousMasterProfile) && previousMaster != null && previousMaster.alive()) {
+                    candidate.master = previousMaster;
+                } else {
+                    candidate.master = new Engine.Master(this, profile, () -> attempt.cancelled || cancelled);
+                    candidate.ownsMaster = true;
                 }
             }
-            if (monitoring == null) monitoring = WORKER.scheduleWithFixedDelay(this::checkRoute, 30, 30, TimeUnit.SECONDS);
-            refreshNotification();
-        } catch (IllegalArgumentException | IOException exception) {
-            failure = Messages.safeError(exception.getMessage(), "@coreTunnelStart");
-        } catch (Exception | LinkageError exception) {
-            failure = "@coreTunnelStart";
-        } finally {
-            if (candidate != null && candidate != route) candidate.close();
-            if (candidateMaster != null && candidateMaster != master) candidateMaster.close();
-        }
-        if (failure != null) {
-            if (connection != null && !cancelled) completeError(failure);
-            else {
-                closeRoute();
-                endError = failure;
-                stopSelf();
+            attempt.check();
+            if (!"master".equals(mode)) {
+                boolean keepNode = request.optBoolean("keepV2ray") && previousNode != null;
+                candidate.node = keepNode ? previousNode : request.getJSONObject("node");
+                candidate.nodeName = keepNode ? previousNodeName : request.optString("nodeLabel");
             }
+            candidate.route = new Engine.Route(candidate.node, candidate.master == null ? 0 : candidate.master.port, true);
+            attempt.check();
+            candidate.latency = candidate.route.probe(true, candidate.master == null ? 6500 : 12000, attempt.probe);
+            attempt.check();
+            handedOff = attempt.ready.complete(candidate);
+        } catch (Exception | LinkageError exception) {
+            attempt.ready.completeExceptionally(exception);
+        } finally {
+            if (!handedOff) candidate.close();
         }
     }
 
@@ -208,15 +311,26 @@ public final class KurdService extends VpnService {
     }
 
     private void checkRoute() {
-        if (cancelled || route == null || connection == null) return;
-        try {
-            long ms = route.probe(true, master == null ? 3000 : 8000);
-            failedProbes = 0;
-            connection = new JSONObject(connection.toString()).put("alive", tunnelStarted && TProxyService.TProxyIsRunning()).put("ms", ms);
-        } catch (Exception exception) {
-            if (++failedProbes < 2) return;
-            try { connection = new JSONObject(connection.toString()).put("alive", false); }
-            catch (Exception ignored) {}
+        Engine.Route active;
+        int timeout;
+        synchronized (KurdService.class) {
+            if (cancelled || route == null || connection == null) return;
+            active = route;
+            timeout = master == null ? 3000 : 8000;
+        }
+        long ms = -1;
+        try { ms = active.probe(true, timeout); } catch (Exception ignored) {}
+        synchronized (KurdService.class) {
+            if (cancelled || route != active || connection == null) return;
+            if (ms < 0 && ++failedProbes < 2) return;
+            try {
+                JSONObject result = new JSONObject(connection.toString());
+                if (ms >= 0) {
+                    failedProbes = 0;
+                    result.put("ms", ms);
+                }
+                connection = result.put("alive", ms >= 0 && tunnelStarted && TProxyService.TProxyIsRunning());
+            } catch (Exception ignored) {}
         }
     }
 
@@ -295,19 +409,12 @@ public final class KurdService extends VpnService {
     private void stopRoute() {
         cancelled = true;
         WORKER.execute(() -> {
-            closeRoute();
-            endError = "@routeStopped";
-            stopSelf();
+            synchronized (KurdService.class) {
+                closeRoute();
+                endError = "@routeStopped";
+                stopSelf();
+            }
         });
-    }
-
-    private static synchronized void completeError(String message) {
-        targetMode = null;
-        if (pending != null) {
-            CompletableFuture<JSONObject> completed = pending;
-            pending = null;
-            completed.completeExceptionally(new IOException(message));
-        }
     }
 
     private void closeRoute() {
@@ -334,15 +441,22 @@ public final class KurdService extends VpnService {
     @Override public void onRevoke() { disconnect(); }
     @Override public void onDestroy() {
         cancelled = true;
+        synchronized (KurdService.class) {
+            if (instance == this && pending != null) {
+                Attempt attempt = pending;
+                pending = null;
+                attempt.cancel(endError);
+            }
+        }
         WORKER.execute(() -> {
-            closeRoute();
             synchronized (KurdService.class) {
+                closeRoute();
                 if (instance != this) return;
                 instance = null;
-                completeError(endError);
                 if (stopping != null) {
-                    stopping.complete(new JSONObject());
+                    CompletableFuture<JSONObject> completed = stopping;
                     stopping = null;
+                    completed.complete(new JSONObject());
                 }
             }
         });
